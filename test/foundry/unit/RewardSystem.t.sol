@@ -37,37 +37,6 @@ contract RewardSystemTest is Setup {
         assertEq(inviterUSDC, 1_500e6, "Inviter USDC reward incorrect");
     }
 
-    function test_recordInvestment_welcomeBonus_forNewUser() public {
-        // Investment >= 1000 USDC by new user → 30 USDC bonus
-        // Use small hardcap project so we can invest smaller amounts
-        uint256 smallPid = _createProject(500e6, 5_000e6);
-        _investAs(investor, smallPid, 1_000e6, inviter);
-
-        (uint256 investorUSDC,,,,) = rewardSystem.getProjectRewards(investor, smallPid);
-        assertEq(investorUSDC, 30e6, "Welcome bonus should be 30 USDC");
-    }
-
-    function test_recordInvestment_noWelcomeBonus_belowMinimum() public {
-        uint256 smallPid = _createProject(100e6, 5_000e6);
-        _investAs(investor, smallPid, 500e6, inviter);
-
-        (uint256 investorUSDC,,,,) = rewardSystem.getProjectRewards(investor, smallPid);
-        assertEq(investorUSDC, 0, "No welcome bonus for small investment");
-    }
-
-    function test_recordInvestment_welcomeBonus_onlyOnce() public {
-        uint256 smallPid = _createProject(1_000e6, 10_000e6);
-        _investAs(investor, smallPid, 2_000e6, inviter);
-
-        // First investment got welcome bonus
-        (uint256 usdcAfterFirst,,,,) = rewardSystem.getProjectRewards(investor, smallPid);
-        assertEq(usdcAfterFirst, 30e6, "First investment: welcome bonus");
-
-        // Second investment: no more welcome bonus (isNewUser = false)
-        _investAs(investor, smallPid, 2_000e6, inviter);
-        (uint256 usdcAfterSecond,,,,) = rewardSystem.getProjectRewards(investor, smallPid);
-        assertEq(usdcAfterSecond, 30e6, "Second investment: no additional welcome bonus");
-    }
 
     // ═══════════════════════════════════════════════════════════════
     //        ORACLE FAILURE BLOCKS INVEST
@@ -224,7 +193,7 @@ contract RewardSystemTest is Setup {
     function test_setParameters_onlyManager() public {
         vm.prank(attacker);
         vm.expectRevert("Not a manager");
-        rewardSystem.setParameters(60_000, 60_000, 60_000, 30e6, 1000e6, 25_000, 40);
+        rewardSystem.setParameters(60_000, 60_000, 60_000, 25_000, 40);
     }
 
     function test_claimBeforeActivation_reverts() public {
