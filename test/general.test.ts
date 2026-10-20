@@ -246,7 +246,6 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
     };
 
     const projectId = await fundraise.projectCount();
-    // @ts-expect-error overloaded in Fundraise: typechain types it only by full signature
     await fundraise.connect(manager).createProject(projectData, nextProjectHash());
     return fundraise.projects(projectId);
   }
@@ -586,7 +585,6 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
       };
 
       const projectId = await fundraise.projectCount();
-      // @ts-expect-error overloaded in Fundraise: typechain types it only by full signature
       await fundraise.connect(manager).createProject(newProjectData, nextProjectHash());
       
       let newProject = await fundraise.projects(projectId);
@@ -616,7 +614,6 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
           stage: 0 // ComingSoon
         }
       };
-      // @ts-expect-error overloaded in Fundraise: typechain types it only by full signature
       await fundraise.connect(manager).createProject(newProjectData, nextProjectHash());
 
       const projectId = await fundraise.projectCount() - 1n;

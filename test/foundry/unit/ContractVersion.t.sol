@@ -14,7 +14,7 @@ import {Buyback} from "../../../contracts/core/Buyback.sol";
 ///      did it has had to think about who else speaks to the contract.
 contract ContractVersionTest is Test {
     function test_fundraiseVersionIsPinned() public {
-        assertEq(new Fundraise().version(), 1, "Fundraise: announce the break before moving this");
+        assertEq(new Fundraise().version(), 2, "Fundraise: announce the break before moving this");
     }
 
     function test_marketVersionIsPinned() public {

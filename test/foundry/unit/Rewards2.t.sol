@@ -504,7 +504,7 @@ contract Rewards2Test is Setup {
         _seedVesting(investor, 1000e18);
 
         vm.prank(attacker);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", attacker));
         rewards2.deactivateVesting(investor, 0);
     }
 
@@ -530,7 +530,7 @@ contract Rewards2Test is Setup {
 
     function test_withdraw_onlyOwner() public {
         vm.prank(attacker);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", attacker));
         rewards2.withdraw(address(usdc), 100e6, attacker);
     }
 
@@ -578,7 +578,7 @@ contract Rewards2Test is Setup {
 
     function test_setVestingParameters_onlyOwner() public {
         vm.prank(attacker);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", attacker));
         rewards2.setVestingParameters(50_000, 20);
     }
 
@@ -663,5 +663,78 @@ contract Rewards2Test is Setup {
 
         vm.prank(owner);
         rewards2.seedVestings(users, amounts);
+    }
+
+    // ── boundaries ──────────────────────────────────────────────────────────────
+
+    /// @dev Both ends of the weekly-unlock band are legal values, and only outside them does the
+    ///      setter refuse. The band is inclusive on purpose: 0.1% a week is a real schedule.
+    function test_setVestingParameters_acceptsBothEndsOfTheBand() public {
+        vm.startPrank(owner);
+        rewards2.setVestingParameters(1_000, 40);
+        assertEq(rewards2.weeklyUnlock(), 1_000, "the lower end was refused");
+
+        rewards2.setVestingParameters(1_000_000, 40);
+        assertEq(rewards2.weeklyUnlock(), 1_000_000, "the upper end was refused");
+
+        vm.expectRevert("Weekly unlock must be between 1000 and 1000000");
+        rewards2.setVestingParameters(999, 40);
+        vm.expectRevert("Weekly unlock must be between 1000 and 1000000");
+        rewards2.setVestingParameters(1_000_001, 40);
+        vm.stopPrank();
+    }
+
+    /// @dev getVestingsInfo is the view the front end lists a holder's grants with, and nothing
+    ///      called it. Its arrays are sized from the count, so an index walked one too far is a
+    ///      panic rather than a wrong number.
+    function test_getVestingsInfo_listsEveryGrant() public {
+        address[] memory users = new address[](1);
+        users[0] = investor;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = 500e18;
+
+        vm.startPrank(owner);
+        rewards2.seedVestings(users, amounts);
+        rewards2.seedVestings(users, amounts);
+        vm.stopPrank();
+
+        (
+            uint256[] memory ids,
+            uint256[] memory totals,
+            ,
+            ,
+            uint256[] memory startTimes,
+            bool[] memory active
+        ) = rewards2.getVestingsInfo(investor);
+
+        assertEq(ids.length, 2, "both grants should be listed");
+        assertEq(ids[0], 0);
+        assertEq(ids[1], 1);
+        assertEq(totals[0], 500e18);
+        assertEq(totals[1], 500e18);
+        assertGt(startTimes[0], 0);
+        assertTrue(active[0] && active[1]);
+    }
+    /// @dev The batch ceiling is inclusive: exactly the limit goes through, one past it does not.
+    function test_claimUsdcBatch_acceptsExactlyTheCeiling() public {
+        uint256 ceiling = 2_000;
+        _seedVesting(investor, 10_000e18);
+        _fundClaims();
+        vm.warp(block.timestamp + 41 weeks);
+
+        address[] memory users = new address[](ceiling);
+        users[0] = investor;
+        for (uint256 i = 1; i < ceiling; i++) users[i] = address(uint160(i + 1));
+
+        uint256 before = usdc.balanceOf(investor);
+        vm.prank(manager);
+        rewards2.claimUsdcBatch(users);
+        assertGt(usdc.balanceOf(investor) - before, 0, "the batch at the ceiling paid nothing");
+
+        address[] memory tooMany = new address[](ceiling + 1);
+        for (uint256 i = 0; i <= ceiling; i++) tooMany[i] = address(uint160(i + 1));
+        vm.prank(manager);
+        vm.expectRevert("Too many users");
+        rewards2.claimUsdcBatch(tooMany);
     }
 }
