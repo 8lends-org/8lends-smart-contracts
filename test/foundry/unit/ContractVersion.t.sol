@@ -7,6 +7,11 @@ import {Market} from "../../../contracts/core/market/Market.sol";
 import {RewardSystem} from "../../../contracts/core/RewardSystem.sol";
 import {Rewards2} from "../../../contracts/core/Rewards2.sol";
 import {Buyback} from "../../../contracts/core/Buyback.sol";
+import {WelcomeBonus} from "../../../contracts/bonus/WelcomeBonus.sol";
+import {MaclearBonus} from "../../../contracts/bonus/MaclearBonus.sol";
+import {LeagueBonus} from "../../../contracts/bonus/LeagueBonus.sol";
+import {CryptoCourseBonus} from "../../../contracts/bonus/CryptoCourseBonus.sol";
+import {CustomBonus} from "../../../contracts/bonus/CustomBonus.sol";
 
 /// @notice Pins the compatibility version of every contract that has one.
 /// @dev The point of this file is to fail. Moving a number here is a breaking change, and the only
@@ -31,5 +36,25 @@ contract ContractVersionTest is Test {
 
     function test_buybackVersionIsPinned() public {
         assertEq(new Buyback().version(), 1, "Buyback: announce the break before moving this");
+    }
+
+    function test_welcomeBonusVersionIsPinned() public {
+        assertEq(new WelcomeBonus().version(), 1, "WelcomeBonus: announce the break before moving this");
+    }
+
+    function test_maclearBonusVersionIsPinned() public {
+        assertEq(new MaclearBonus().version(), 1, "MaclearBonus: announce the break before moving this");
+    }
+
+    function test_leagueBonusVersionIsPinned() public {
+        assertEq(new LeagueBonus().version(), 1, "LeagueBonus: announce the break before moving this");
+    }
+
+    function test_cryptoCourseBonusVersionIsPinned() public {
+        assertEq(new CryptoCourseBonus().version(), 1, "CryptoCourseBonus: announce the break before moving this");
+    }
+
+    function test_customBonusVersionIsPinned() public {
+        assertEq(new CustomBonus().version(), 1, "CustomBonus: announce the break before moving this");
     }
 }

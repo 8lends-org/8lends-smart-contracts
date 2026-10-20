@@ -17,6 +17,10 @@ import "../interfaces/protocol/IManagerRegistry.sol";
 contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
 
+    /// @notice What this implementation promises its callers, not a release number: it moves only
+    ///         when a change breaks them. No version at all is an older deployment.
+    uint256 public constant version = 1;
+
     /// @notice `None` is the reserved zero member — not a league, only an invalid input that every
     /// entry point rejects. Real leagues start at 1. A wallet that was never paid is an empty
     /// `paidLeaguesMask`, not `None`.
@@ -42,6 +46,8 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     /// the league with ordinal `n`, so Bronze is bit 0 and Diamond is bit 3. One slot and one read
     /// per wallet, and the whole payment history of a wallet is a single number the backend can
     /// read in one call.
+    /// @dev Keyed by the head of the chain: A -> B -> C is one person, and replacing a stolen
+    ///      wallet must not hand out a second bonus.
     mapping(address => uint256) public paidLeaguesMask;
 
     uint256 public totalPaid;
@@ -51,7 +57,9 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     mapping(League => uint256) public leaguePaid;
     mapping(League => uint256) public leagueBonusCount;
 
-    event BonusSent(address indexed user, League indexed league, uint256 amount);
+    /// @notice `to` is where the money actually went: the user's own address, or the recovery
+    ///         address if their wallet was superseded.
+    event BonusSent(address indexed user, League indexed league, address indexed to, uint256 amount);
     event KillSwitchSet(bool enabled);
     event BonusAmountSet(League indexed league, uint256 amount);
     event ContractsUpdated(address managerRegistry, address usdc);
@@ -59,6 +67,11 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
 
     modifier onlyOperator() {
         require(managerRegistry.isOperator(msg.sender), "Not an operator");
+        _;
+    }
+
+    modifier onlyAdmin() {
+        require(managerRegistry.isAdmin(msg.sender), "Not an admin");
         _;
     }
 
@@ -134,7 +147,7 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     /// @dev Whether this wallet already consumed this league. `None` has no bit and is rejected by
     /// the caller.
     function _isPaid(address _user, League _league) internal view returns (bool) {
-        return (paidLeaguesMask[_user] & _bit(_league)) != 0;
+        return (paidLeaguesMask[managerRegistry.headOf(_user)] & _bit(_league)) != 0;
     }
 
     function _sendBonus(address _user, League _league) internal {
@@ -144,24 +157,35 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
         // Split so a rejected batch entry says which of the two reasons applies — with 200 entries
         // per call, "configure the amount" and "already paid" lead to very different fixes.
         require(bonusAmount[_league] > 0, "League not configured");
+        // Both read on the address the money reaches, never on the caller: a superseded wallet
+        // must not be paid, and a frozen one must not be paid through.
+        address to = managerRegistry.recipientOf(_user);
+        require(!managerRegistry.isFrozen(to), "Account frozen");
         require(!_isPaid(_user, _league), "League already paid");
 
         uint256 amount = bonusAmount[_league];
         require(usdc.balanceOf(address(this)) >= amount, "Insufficient USDC balance");
 
-        paidLeaguesMask[_user] |= _bit(_league);
+        paidLeaguesMask[managerRegistry.headOf(_user)] |= _bit(_league);
         totalPaid += amount;
         totalBonusCount++;
         leaguePaid[_league] += amount;
         leagueBonusCount[_league]++;
 
-        usdc.safeTransfer(_user, amount);
-        emit BonusSent(_user, _league, amount);
+        usdc.safeTransfer(to, amount);
+        emit BonusSent(_user, _league, to, amount);
     }
 
     // --- Admin functions ---
 
-    function setKillSwitch(bool _enabled) external onlyOwner {
+    /// @dev Stopping has to work within the minute an incident lasts, so one key is enough.
+    ///      Restarting is a decision, so it takes the multisig.
+    function setKillSwitch(bool _enabled) external {
+        if (_enabled) {
+            if (msg.sender != owner()) require(managerRegistry.isAdmin(msg.sender), "Not an admin");
+        } else {
+            _checkOwner();
+        }
         killSwitch = _enabled;
         emit KillSwitchSet(_enabled);
     }
@@ -169,7 +193,7 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     /// @notice Set the bonus amount for a single league. Zero is allowed and means "this league is
     /// not paid" — a payout for such a league reverts. `None` is rejected: it is not a league, so an
     /// amount for it would be dead config.
-    function setBonusAmount(League _league, uint256 _amount) external onlyOwner {
+    function setBonusAmount(League _league, uint256 _amount) external onlyAdmin {
         require(_league != League.None, "Invalid league");
         bonusAmount[_league] = _amount;
         emit BonusAmountSet(_league, _amount);
@@ -211,6 +235,7 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     /// been paid to this wallet before and has a non-zero amount configured
     function qualifiesForBonus(address _user, League _league) external view returns (bool) {
         if (_league == League.None) return false;
+        if (managerRegistry.isFrozen(managerRegistry.recipientOf(_user))) return false;
         return bonusAmount[_league] > 0 && !_isPaid(_user, _league);
     }
 
