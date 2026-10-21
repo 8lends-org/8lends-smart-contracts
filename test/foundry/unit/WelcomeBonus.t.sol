@@ -179,4 +179,108 @@ contract WelcomeBonusTest is Setup {
 
         assertFalse(welcome.isClaimed(investor), "and nothing was written against them");
     }
+
+    // ── what the contract knows by itself ──
+
+    /// @dev The one condition checked on chain: the wallet named must hold a qualifying investment
+    ///      in the project named. Everything else about who deserves a welcome is decided off chain.
+    function test_withoutAnInvestmentThereIsNoBonus() public {
+        address stranger = makeAddr("stranger");
+
+        vm.prank(operator);
+        vm.expectRevert("No investment found");
+        welcome.sendBonus(stranger, pid);
+    }
+
+    /// @dev The investment is looked up under the wallet that made it, so naming the wrong project
+    ///      refuses even for someone who did invest.
+    function test_theInvestmentIsLookedUpInTheProjectNamed() public {
+        uint256 other = _createProject(1_000e6, 50_000e6);
+
+        vm.prank(operator);
+        vm.expectRevert("No investment found");
+        welcome.sendBonus(investor, other);
+    }
+
+    /// @dev The threshold is inclusive: an investment equal to it qualifies.
+    function test_theMinimumInvestmentIsAnInclusiveThreshold() public {
+        vm.prank(admin);
+        welcome.setMinInvestmentAmount(5_000e6 + 1);
+
+        vm.prank(operator);
+        vm.expectRevert("Investment below minimum");
+        welcome.sendBonus(investor, pid);
+
+        vm.prank(admin);
+        welcome.setMinInvestmentAmount(5_000e6);
+
+        vm.prank(operator);
+        welcome.sendBonus(investor, pid);
+        assertEq(usdc.balanceOf(investor), BONUS);
+    }
+
+    /// @dev The balance is checked before the record is written, so a contract that ran dry leaves
+    ///      the entitlement standing instead of burning it.
+    function test_anEmptyContractRefusesAndKeepsTheEntitlement() public {
+        // Hoisted: the call inside the argument list would eat the prank.
+        uint256 funded = usdc.balanceOf(address(welcome));
+        vm.prank(owner);
+        welcome.withdraw(address(usdc), funded, owner);
+
+        vm.prank(operator);
+        vm.expectRevert("Insufficient USDC balance");
+        welcome.sendBonus(investor, pid);
+
+        assertFalse(welcome.isClaimed(investor), "a refusal must not count as a payment");
+
+        vm.prank(owner);
+        usdc.mint(address(welcome), BONUS);
+
+        vm.prank(operator);
+        welcome.sendBonus(investor, pid);
+        assertEq(usdc.balanceOf(investor), BONUS, "the bonus was lost with the first refusal");
+    }
+
+    /// @dev Everything the contract holds is the owner's, including whatever was sent to it by
+    ///      mistake. An operator who can pay bonuses cannot empty it.
+    function test_onlyTheOwnerTakesTheMoneyOut() public {
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", operator));
+        welcome.withdraw(address(usdc), 1e6, operator);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", admin));
+        welcome.withdraw(address(usdc), 1e6, admin);
+    }
+
+    // ── the batch ──
+
+    /// @dev A row already paid is skipped rather than reverting, so one stale row does not cost the
+    ///      whole batch. The skip reads the same head the payment wrote, so a recovery wallet of
+    ///      someone already paid is skipped under its new address too.
+    function test_theBatchSkipsWhoeverWasPaidUnderAnyWalletAndPaysTheRest() public {
+        _investAs(investor2, pid, 5_000e6, address(0));
+
+        vm.prank(operator);
+        welcome.sendBonus(investor, pid);
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(investor, recovery);
+
+        address[] memory users = new address[](2);
+        users[0] = recovery;
+        users[1] = investor2;
+        uint256[] memory pids = new uint256[](2);
+        pids[0] = pid;
+        pids[1] = pid;
+
+        vm.prank(operator);
+        welcome.sendBonusBatch(users, pids);
+
+        assertEq(usdc.balanceOf(recovery), 0, "the same person was paid a second time");
+        assertEq(usdc.balanceOf(investor2), BONUS, "the row behind the skipped one was dropped");
+        assertEq(welcome.totalBonusCount(), 2);
+        assertEq(welcome.totalPaid(), 2 * BONUS);
+    }
 }
