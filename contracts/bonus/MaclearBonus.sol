@@ -73,7 +73,7 @@ contract MaclearBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @notice Send Maclear bonus to a user (eligibility verified off-chain by the backend)
     /// @param _user User wallet address
     function sendBonus(address _user) external onlyOperator nonReentrant {
-        _sendBonus(_user);
+        _sendBonus(_user, managerRegistry.headOf(_user));
     }
 
     /// @notice Send Maclear bonus to multiple users (skips already claimed)
@@ -83,16 +83,18 @@ contract MaclearBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         require(_users.length <= 200, "Too many users");
 
         for (uint256 i = 0; i < _users.length; i++) {
-            if (bonusClaimed[managerRegistry.headOf(_users[i])]) continue;
-            _sendBonus(_users[i]);
+            address key = managerRegistry.headOf(_users[i]);
+            if (bonusClaimed[key]) continue;
+            _sendBonus(_users[i], key);
         }
     }
 
-    function _sendBonus(address _user) internal {
+    /// @dev `_key` is the head of the user's chain, computed by the caller: the batch needs it for
+    ///      its own skip check, and asking the registry twice for the same answer is pure gas.
+    function _sendBonus(address _user, address _key) internal {
         require(!killSwitch, "Kill switch is active");
         require(_user != address(0), "Invalid address");
-        address key = managerRegistry.headOf(_user);
-        require(!bonusClaimed[key], "Bonus already claimed");
+        require(!bonusClaimed[_key], "Bonus already claimed");
         // Both read on the address the money reaches, never on the caller: a superseded wallet
         // must not be paid, and a frozen one must not be paid through.
         address to = managerRegistry.recipientOf(_user);
@@ -101,7 +103,7 @@ contract MaclearBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
         require(usdc.balanceOf(address(this)) >= bonusAmount, "Insufficient USDC balance");
 
-        bonusClaimed[key] = true;
+        bonusClaimed[_key] = true;
         totalPaid += bonusAmount;
         totalBonusCount++;
 

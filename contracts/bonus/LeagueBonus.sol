@@ -146,8 +146,10 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
 
     /// @dev Whether this wallet already consumed this league. `None` has no bit and is rejected by
     /// the caller.
-    function _isPaid(address _user, League _league) internal view returns (bool) {
-        return (paidLeaguesMask[managerRegistry.headOf(_user)] & _bit(_league)) != 0;
+    /// @dev Takes the head of the chain, not the wallet: whoever starts an operation resolves it
+    ///      once and passes it in.
+    function _isPaid(address _key, League _league) private view returns (bool) {
+        return (paidLeaguesMask[_key] & _bit(_league)) != 0;
     }
 
     function _sendBonus(address _user, League _league) internal {
@@ -161,12 +163,13 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
         // must not be paid, and a frozen one must not be paid through.
         address to = managerRegistry.recipientOf(_user);
         require(!managerRegistry.isFrozen(to), "Account frozen");
-        require(!_isPaid(_user, _league), "League already paid");
+        address key = managerRegistry.headOf(_user);
+        require(!_isPaid(key, _league), "League already paid");
 
         uint256 amount = bonusAmount[_league];
         require(usdc.balanceOf(address(this)) >= amount, "Insufficient USDC balance");
 
-        paidLeaguesMask[managerRegistry.headOf(_user)] |= _bit(_league);
+        paidLeaguesMask[key] |= _bit(_league);
         totalPaid += amount;
         totalBonusCount++;
         leaguePaid[_league] += amount;
@@ -228,7 +231,7 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     /// @notice Whether this wallet was already paid for this exact league
     function isLeaguePaid(address _user, League _league) external view returns (bool) {
         if (_league == League.None) return false;
-        return _isPaid(_user, _league);
+        return _isPaid(managerRegistry.headOf(_user), _league);
     }
 
     /// @notice Whether a (user, league) pair currently qualifies for a payout — the league has not
@@ -236,7 +239,7 @@ contract LeagueBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     function qualifiesForBonus(address _user, League _league) external view returns (bool) {
         if (_league == League.None) return false;
         if (managerRegistry.isFrozen(managerRegistry.recipientOf(_user))) return false;
-        return bonusAmount[_league] > 0 && !_isPaid(_user, _league);
+        return bonusAmount[_league] > 0 && !_isPaid(managerRegistry.headOf(_user), _league);
     }
 
     function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}

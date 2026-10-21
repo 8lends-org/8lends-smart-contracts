@@ -82,7 +82,7 @@ contract WelcomeBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @param _user User wallet address
     /// @param _projectId Project ID to verify investment on-chain
     function sendBonus(address _user, uint256 _projectId) external onlyOperator nonReentrant {
-        _sendBonus(_user, _projectId);
+        _sendBonus(_user, _projectId, managerRegistry.headOf(_user));
     }
 
     /// @notice Send welcome bonus to multiple users (skips already claimed)
@@ -94,16 +94,18 @@ contract WelcomeBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         require(_users.length <= 200, "Too many users");
 
         for (uint256 i = 0; i < _users.length; i++) {
-            if (bonusClaimed[managerRegistry.headOf(_users[i])]) continue;
-            _sendBonus(_users[i], _projectIds[i]);
+            address key = managerRegistry.headOf(_users[i]);
+            if (bonusClaimed[key]) continue;
+            _sendBonus(_users[i], _projectIds[i], key);
         }
     }
 
-    function _sendBonus(address _user, uint256 _projectId) internal {
+    /// @dev `_key` is the head of the user's chain, computed by the caller: the batch needs it for
+    ///      its own skip check, and asking the registry twice for the same answer is pure gas.
+    function _sendBonus(address _user, uint256 _projectId, address _key) internal {
         require(!killSwitch, "Kill switch is active");
         require(_user != address(0), "Invalid address");
-        address key = managerRegistry.headOf(_user);
-        require(!bonusClaimed[key], "Bonus already claimed");
+        require(!bonusClaimed[_key], "Bonus already claimed");
         // Both read on the address the money reaches, never on the caller: a superseded wallet
         // must not be paid, and a frozen one must not be paid through.
         address to = managerRegistry.recipientOf(_user);
@@ -117,7 +119,7 @@ contract WelcomeBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
         require(usdc.balanceOf(address(this)) >= bonusAmount, "Insufficient USDC balance");
 
-        bonusClaimed[key] = true;
+        bonusClaimed[_key] = true;
         totalPaid += bonusAmount;
         totalBonusCount++;
 
