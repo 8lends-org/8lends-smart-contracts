@@ -24,6 +24,11 @@ jobs:
         run: npm ci
 
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Nothing here forks: no rpc_endpoints, no createSelectFork. The action's cache holds
+          # RPC and explorer responses, so for this repository it stores nothing and is carried
+          # between runs for nothing — the action keys it per commit and re-saves it every time.
+          cache: false
 
       - name: Run Forge tests
         run: forge test -vvv
@@ -34,7 +39,11 @@ jobs:
     # than the one that ships. Running it only on pushes keeps it off the critical path of a
     # review — the cost is that a PR which drops coverage shows it after the merge, not before.
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    # The private repository's standard runner is 2 cores and 7.7 GiB, which this job
+    # outgrew; the organisation's larger one is 4 cores and 15 GiB. A public repository
+    # gets those four cores from GitHub for nothing, and the larger label is not even
+    # provisioned there — asking for it would leave the job queued against no runner.
+    runs-on: ${{ github.repository == '8lends-org/8lends-smart-contracts-internal' && 'ubuntu-4core' || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: write
@@ -52,17 +61,8 @@ jobs:
         run: npm ci
 
       - uses: foundry-rs/foundry-toolchain@v1
-
-      # Compiling the tree through Yul with the optimizer off peaks at 6.7 GiB in a single solc
-      # process — measured, and it cannot be split across cores. A private-repo runner has 7 GB,
-      # so without swap the OOM killer takes the step out with SIGTERM before it prints anything.
-      - name: Add swap for solc
-        run: |
-          sudo fallocate -l 12G /mnt/coverage-swap
-          sudo chmod 600 /mnt/coverage-swap
-          sudo mkswap /mnt/coverage-swap
-          sudo swapon /mnt/coverage-swap
-          free -h
+        with:
+          cache: false   # nothing to cache, see the Forge Tests job
 
       - name: Run coverage
         id: coverage
@@ -206,6 +206,8 @@ jobs:
         run: npm ci
 
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          cache: false   # nothing to cache, see the Forge Tests job
 
       # fail-on: none reports without gating. Raise it to `high` once the three existing
       # high-severity findings are triaged, otherwise this job goes red on day one.
