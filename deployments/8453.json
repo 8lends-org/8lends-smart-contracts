@@ -69,11 +69,11 @@
   },
   "CustomBonus": {
     "proxy": "0x608CC32c09Ae5816329c2f34c8e03c66309b4A9C",
-    "impl": "0xcDEA9f72de1Beff76E417017571B107a366eF24b",
-    "buildHash": "0x1326116936d028e76f8cd80f4be3d90750e3e7cb7afe64c0fc22cbc46879ed98",
+    "impl": "0xBAB1577EF3FE92855CC2B937418A1130de3838f2",
+    "buildHash": "0xd27a0389590897dc6b3071c404ffcc714325591fb2520c0ff72e04e5f48e14ce",
     "matchesDeployed": true,
-    "deployedFrom": "05a8793",
-    "deployedAt": "Sep-01-2026",
+    "deployedFrom": "08385a1",
+    "deployedAt": "Nov-05-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -145,11 +145,11 @@
   },
   "LeagueBonus": {
     "proxy": "0x1e58bDd25d5c641Cbf5e1E3cCc8D996C7F50cC46",
-    "impl": "0xe43f90a318Dc7402C07B23D5E095793359b97a23",
-    "buildHash": "0xd8b4719ce6b7900a0ed9993972c0a517539dc2b58ae3d75da52ea30a74f3cd06",
+    "impl": "0xa9057b89fdb87E0b3B0F571f1048daAce0b05046",
+    "buildHash": "0xece14b1ff239b2075985cfe074e7729f15d3b8e5a1f5808daec8439b488f9349",
     "matchesDeployed": true,
-    "deployedFrom": "c0e7e49",
-    "deployedAt": "Aug-26-2026",
+    "deployedFrom": "08385a1",
+    "deployedAt": "Nov-05-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -202,18 +202,18 @@
   },
   "MaclearBonus": {
     "proxy": "0x9Ca9B3b3741478A90800C6168AEBe68e6dC58B7e",
-    "impl": "0xA2fc79D1e16C37db6912D4401729f32cF35Ba82b",
-    "buildHash": "0x46626b660b127792a57d28ca43fc8cd1ab6043c2a8fdf40272ca1bb2d7af65f2",
+    "impl": "0x9a0A5192De1Ea54D67ACE51f7d43724Ba927e072",
+    "buildHash": "0x726e9626bc1d8abf14a019c6e62da91da9e6b673e7c443f4b1ae7ccfe199850c",
     "matchesDeployed": true,
-    "deployedFrom": "f4853b1",
-    "deployedAt": "Jun-09-2026",
+    "deployedFrom": "08385a1",
+    "deployedAt": "Nov-05-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
         "enabled": true,
         "runs": 50,
         "details": {
-          "yul": false
+          "yul": true
         }
       },
       "evmVersion": "paris"
@@ -354,20 +354,30 @@
   },
   "WelcomeBonus": {
     "proxy": "0x7fc289Ee4830DDaaCf10B0a7F95D9C794eFA5296",
-    "impl": "0x3eE7Bf8D66BF0828470e1839eCa2148AeDdD0318",
-    "buildHash": "0x6fc011a59c09c01609f2718d554404fce5f1ec708d6df68d3fd9caf20354cc90",
-    "matchesDeployed": false,
-    "deployedFrom": "7812e1d",
-    "deployedAt": "Jul-01-2026",
-    "build": null
+    "impl": "0xfCCAfb791a412f51bFECcEC209458d0c248C6C7E",
+    "buildHash": "0x8dd04706ca099988d9b64b6d39b7db089341926846ec350514316d7a370df648",
+    "matchesDeployed": true,
+    "deployedFrom": "08385a1",
+    "deployedAt": "Nov-05-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    }
   },
   "CryptoCourseBonus": {
     "proxy": "0x5A1c824536D3E94bfa7427A29d1570bcaD40118d",
-    "impl": "0xF1D0A857338580B6BbA670A8e6768C7C19F88805",
-    "buildHash": "0x0bbb7ae32d097ef2c1193555773a4fda9f56d773938bead7ca6737bbfe99eab9",
+    "impl": "0xf09A68d816D287C0EEc2b456375E2aF9DFdd4243",
+    "buildHash": "0xc385e0b9b889e36ae490e14adfe95db75a0930c25c206969623075c8961d71e4",
     "matchesDeployed": true,
-    "deployedFrom": "490f810",
-    "deployedAt": "Sep-16-2026",
+    "deployedFrom": "08385a1",
+    "deployedAt": "Nov-05-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
