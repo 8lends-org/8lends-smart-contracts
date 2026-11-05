@@ -52,7 +52,7 @@ contract MaclearBonusTest is Setup {
     // ── sendBonus ──
 
     function test_sendBonus_success() public {
-        vm.prank(manager);
+        vm.prank(operator);
         maclear.sendBonus(user1);
 
         assertEq(usdc.balanceOf(user1), BONUS);
@@ -62,30 +62,30 @@ contract MaclearBonusTest is Setup {
     }
 
     function test_sendBonus_revert_doubleClaim() public {
-        vm.prank(manager);
+        vm.prank(operator);
         maclear.sendBonus(user1);
 
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Bonus already claimed");
         maclear.sendBonus(user1);
     }
 
-    function test_sendBonus_revert_notManager() public {
+    function test_sendBonus_revert_notOperator() public {
         vm.prank(notManager);
-        vm.expectRevert("Not a manager");
+        vm.expectRevert("Not an operator");
         maclear.sendBonus(user1);
     }
 
     function test_sendBonus_revert_killSwitch() public {
         maclear.setKillSwitch(true);
 
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Kill switch is active");
         maclear.sendBonus(user1);
     }
 
     function test_sendBonus_revert_zeroAddress() public {
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Invalid address");
         maclear.sendBonus(address(0));
     }
@@ -93,7 +93,7 @@ contract MaclearBonusTest is Setup {
     function test_sendBonus_revert_insufficientBalance() public {
         maclear.withdraw(address(usdc), usdc.balanceOf(address(maclear)), owner);
 
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Insufficient USDC balance");
         maclear.sendBonus(user1);
     }
@@ -101,7 +101,7 @@ contract MaclearBonusTest is Setup {
     // ── sendBonusBatch ──
 
     function test_sendBonusBatch_skipsClaimed() public {
-        vm.prank(manager);
+        vm.prank(operator);
         maclear.sendBonus(user1); // pre-claim user1
 
         address[] memory users = new address[](3);
@@ -109,7 +109,7 @@ contract MaclearBonusTest is Setup {
         users[1] = user2;
         users[2] = makeAddr("user3");
 
-        vm.prank(manager);
+        vm.prank(operator);
         maclear.sendBonusBatch(users);
 
         assertEq(usdc.balanceOf(user1), BONUS, "user1 not double-paid");
@@ -119,14 +119,14 @@ contract MaclearBonusTest is Setup {
 
     function test_sendBonusBatch_revert_empty() public {
         address[] memory users = new address[](0);
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Empty array");
         maclear.sendBonusBatch(users);
     }
 
     function test_sendBonusBatch_revert_tooMany() public {
         address[] memory users = new address[](201);
-        vm.prank(manager);
+        vm.prank(operator);
         vm.expectRevert("Too many users");
         maclear.sendBonusBatch(users);
     }
@@ -134,18 +134,26 @@ contract MaclearBonusTest is Setup {
     // ── admin ──
 
     function test_setBonusAmount_success() public {
+        vm.prank(admin);
         maclear.setBonusAmount(25e6);
         assertEq(maclear.bonusAmount(), 25e6);
     }
 
     function test_setBonusAmount_revert_zero() public {
+        vm.prank(admin);
         vm.expectRevert("Amount must be greater than 0");
         maclear.setBonusAmount(0);
     }
 
-    function test_setBonusAmount_revert_notOwner() public {
+    /// @dev The amount is a platform parameter and moved to the admin; the owner lost it with
+    ///      everyone else.
+    function test_setBonusAmount_revert_notAdmin() public {
         vm.prank(notManager);
-        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", notManager));
+        vm.expectRevert("Not an admin");
+        maclear.setBonusAmount(25e6);
+
+        vm.prank(owner);
+        vm.expectRevert("Not an admin");
         maclear.setBonusAmount(25e6);
     }
 
@@ -174,12 +182,92 @@ contract MaclearBonusTest is Setup {
     }
 
     function test_getStats() public {
-        vm.prank(manager);
+        vm.prank(operator);
         maclear.sendBonus(user1);
 
         (uint256 paid, uint256 count, uint256 balance) = maclear.getStats();
         assertEq(paid, BONUS);
         assertEq(count, 1);
         assertEq(balance, 1_000e6 - BONUS);
+    }
+
+    /// @dev Once per person, not per wallet. After a recovery A -> B both resolve to the same
+    ///      head, so the replacement wallet cannot collect the bonus a second time.
+    function test_aRecoveryWalletCannotTakeTheBonusAgain() public {
+        vm.prank(operator);
+        maclear.sendBonus(user1);
+        assertTrue(maclear.isClaimed(user1));
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        assertTrue(maclear.isClaimed(recovery), "the record follows the person, not the wallet");
+
+        vm.prank(operator);
+        vm.expectRevert("Bonus already claimed");
+        maclear.sendBonus(recovery);
+    }
+
+    /// @dev And the batch skips them rather than reverting, the way it skips anyone already paid.
+    function test_theBatchSkipsARecoveryWalletOfSomeoneAlreadyPaid() public {
+        vm.prank(operator);
+        maclear.sendBonus(user1);
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        address[] memory users = new address[](2);
+        users[0] = recovery;
+        users[1] = user2;
+
+        vm.prank(operator);
+        maclear.sendBonusBatch(users);
+
+        assertEq(usdc.balanceOf(recovery), 0, "the replacement wallet was paid a second time");
+        assertEq(usdc.balanceOf(user2), BONUS, "and the batch stopped instead of going on");
+    }
+
+    /// @dev Paying a superseded wallet sends the money to the recovery address, not to the wallet
+    ///      named in the call: the chain decides where it lands.
+    function test_theBonusFollowsTheChainToTheRecoveryWallet() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.prank(operator);
+        maclear.sendBonus(user1);
+
+        assertEq(usdc.balanceOf(user1), 0, "the superseded wallet was paid");
+        assertEq(usdc.balanceOf(recovery), BONUS, "the recovery address got nothing");
+        assertTrue(maclear.isClaimed(user1), "and the record was still written");
+    }
+
+    /// @dev A frozen account takes no money out, and a bonus is money out.
+    function test_aFrozenAccountIsRefused() public {
+        vm.prank(operator);
+        managerRegistry.freeze(user1);
+
+        vm.prank(operator);
+        vm.expectRevert("Account frozen");
+        maclear.sendBonus(user1);
+
+        assertFalse(maclear.isClaimed(user1), "and nothing was written against them");
+    }
+
+    /// @dev Read on the address the money reaches, not on the one named in the call: the live end
+    ///      of a recovery chain is what gets frozen, while the superseded wallet is cleared.
+    function test_aFrozenRecoveryWalletBlocksTheBonusForTheOldOne() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.prank(operator);
+        managerRegistry.freeze(recovery);
+
+        vm.prank(operator);
+        vm.expectRevert("Account frozen");
+        maclear.sendBonus(user1);
     }
 }

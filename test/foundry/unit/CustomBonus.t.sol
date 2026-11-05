@@ -128,7 +128,7 @@ contract CustomBonusTest is Setup {
         bytes32 expectedPaymentId = cb.paymentIdOf(user1, TYPE_MARKETING, CAMPAIGN_A);
 
         vm.expectEmit(true, true, true, true);
-        emit CustomBonus.CustomBonusPaid(expectedPaymentId, user1, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
+        emit CustomBonus.CustomBonusPaid(expectedPaymentId, user1, TYPE_MARKETING, user1, CAMPAIGN_A, AMOUNT);
 
         vm.prank(operator);
         cb.sendCustomBonus(user1, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
@@ -197,5 +197,52 @@ contract CustomBonusTest is Setup {
         vm.prank(notOperator);
         vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", notOperator));
         cb.withdraw(address(usdc), 1e6, notOperator);
+    }
+
+    /// @dev The payment id hashes the head of the chain, so a recovery wallet cannot be paid for
+    ///      a campaign the person already took — and a different campaign still can.
+    function test_aRecoveryWalletCannotBePaidTwiceForOneCampaign() public {
+        vm.prank(operator);
+        cb.sendCustomBonus(user1, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        assertTrue(cb.isPaid(recovery, TYPE_MARKETING, CAMPAIGN_A));
+        assertEq(cb.paymentIdOf(recovery, TYPE_MARKETING, CAMPAIGN_A), cb.paymentIdOf(user1, TYPE_MARKETING, CAMPAIGN_A));
+
+        vm.prank(operator);
+        vm.expectRevert("Already paid");
+        cb.sendCustomBonus(recovery, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
+
+        vm.prank(operator);
+        cb.sendCustomBonus(recovery, TYPE_MARKETING, CAMPAIGN_B, AMOUNT);
+        assertEq(usdc.balanceOf(recovery), AMOUNT);
+    }
+
+    /// @dev The payout follows the chain even when the call names the superseded wallet.
+    function test_theBonusFollowsTheChainToTheRecoveryWallet() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.prank(operator);
+        cb.sendCustomBonus(user1, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
+
+        assertEq(usdc.balanceOf(user1), 0, "the superseded wallet was paid");
+        assertEq(usdc.balanceOf(recovery), AMOUNT, "the recovery address got nothing");
+    }
+
+    /// @dev A frozen account takes no money out, and a bonus is money out.
+    function test_aFrozenAccountIsRefused() public {
+        vm.prank(operator);
+        managerRegistry.freeze(user1);
+
+        vm.prank(operator);
+        vm.expectRevert("Account frozen");
+        cb.sendCustomBonus(user1, TYPE_MARKETING, CAMPAIGN_A, AMOUNT);
+
+        assertFalse(cb.isPaid(user1, TYPE_MARKETING, CAMPAIGN_A));
     }
 }

@@ -32,9 +32,11 @@ contract CryptoCourseBonusTest is Setup {
         bytes memory data = abi.encodeCall(CryptoCourseBonus.initialize, (address(managerRegistry), address(usdc)));
         bonus = CryptoCourseBonus(address(new ERC1967Proxy(address(impl), data)));
 
+        vm.startPrank(admin);
         bonus.setMaxCashAmount(COURSE_A, MAX_CASH_A);
         bonus.setMaxVoucherAmount(COURSE_A, MAX_VOUCHER_A);
         bonus.setMaxCashAmount(COURSE_B, MAX_CASH_B);
+        vm.stopPrank();
         vm.stopPrank();
 
         usdc.mint(address(bonus), SEED);
@@ -108,16 +110,29 @@ contract CryptoCourseBonusTest is Setup {
         bonus.sendCashBonus(user1, COURSE_A, 0);
     }
 
-    function test_events_carryUserCourseAndAmount() public {
+    function test_events_carryUserCourseDestinationAndAmount() public {
         vm.expectEmit(true, true, false, true, address(bonus));
-        emit CryptoCourseBonus.CashBonusPaid(user1, COURSE_A, PART_CASH_A);
+        emit CryptoCourseBonus.CashBonusPaid(user1, COURSE_A, user1, PART_CASH_A);
         vm.prank(operator);
         bonus.sendCashBonus(user1, COURSE_A, PART_CASH_A);
 
         vm.expectEmit(true, true, false, true, address(bonus));
-        emit CryptoCourseBonus.VoucherBonusPaid(user2, COURSE_A, MAX_VOUCHER_A);
+        emit CryptoCourseBonus.VoucherBonusPaid(user2, COURSE_A, user2, MAX_VOUCHER_A);
         vm.prank(operator);
         bonus.sendVoucherBonus(user2, COURSE_A, MAX_VOUCHER_A);
+    }
+
+    /// @dev And under a recovery the event names the address the money actually reached, which is
+    ///      the only place that record survives — the registry's state at this block is not.
+    function test_theEventNamesTheRecoveryWalletItPaid() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.expectEmit(true, true, false, true, address(bonus));
+        emit CryptoCourseBonus.CashBonusPaid(user1, COURSE_A, recovery, PART_CASH_A);
+        vm.prank(operator);
+        bonus.sendCashBonus(user1, COURSE_A, PART_CASH_A);
     }
 
     // ── once per (wallet, course), in either form ────────────────────────────────
@@ -320,21 +335,92 @@ contract CryptoCourseBonusTest is Setup {
 
     // ── admin ───────────────────────────────────────────────────────────────────
 
-    function test_setters_areOwnerOnly() public {
+    /// @dev Course ceilings are platform parameters and sit with the admin; money and dependency
+    ///      addresses sit with the owner.
+    function test_setters_areSplitBetweenAdminAndOwner() public {
         bytes memory denied =
             abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, user1);
 
         vm.startPrank(user1);
-        vm.expectRevert(denied);
+        vm.expectRevert(CryptoCourseBonus.NotAdmin.selector);
         bonus.setMaxCashAmount(COURSE_A, 1);
-        vm.expectRevert(denied);
+        vm.expectRevert(CryptoCourseBonus.NotAdmin.selector);
         bonus.setMaxVoucherAmount(COURSE_A, 1);
         vm.expectRevert(denied);
         bonus.updateContracts(user1, user1);
-        vm.expectRevert(denied);
+        vm.expectRevert(CryptoCourseBonus.NotAdmin.selector);
         bonus.setKillSwitch(true);
         vm.expectRevert(denied);
         bonus.withdraw(address(usdc), 1, user1);
         vm.stopPrank();
+
+        // The owner keeps the ceilings out of reach, and the admin keeps the money out of theirs.
+        vm.prank(owner);
+        vm.expectRevert(CryptoCourseBonus.NotAdmin.selector);
+        bonus.setMaxCashAmount(COURSE_A, 1);
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, admin));
+        bonus.withdraw(address(usdc), 1, admin);
+    }
+
+    /// @dev Stopping takes one key, restarting takes the multisig.
+    function test_killSwitch_adminStopsAndOnlyTheOwnerReleases() public {
+        vm.prank(admin);
+        bonus.setKillSwitch(true);
+        assertTrue(bonus.killSwitch());
+
+        vm.prank(admin);
+        vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, admin));
+        bonus.setKillSwitch(false);
+
+        vm.prank(owner);
+        bonus.setKillSwitch(false);
+        assertFalse(bonus.killSwitch());
+    }
+
+    /// @dev Filed per person and per course: a recovery wallet inherits the course already paid
+    ///      and can still be paid for another one.
+    function test_aRecoveryWalletInheritsThePaidCourse() public {
+        vm.prank(operator);
+        bonus.sendCashBonus(user1, COURSE_A, MAX_CASH_A);
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        assertTrue(bonus.isPaid(recovery, COURSE_A));
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(CryptoCourseBonus.AlreadyPaid.selector, recovery, COURSE_A));
+        bonus.sendCashBonus(recovery, COURSE_A, MAX_CASH_A);
+
+        vm.prank(operator);
+        bonus.sendCashBonus(recovery, COURSE_B, MAX_CASH_B);
+    }
+
+    /// @dev The payout follows the chain even when the call names the superseded wallet.
+    function test_theBonusFollowsTheChainToTheRecoveryWallet() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.prank(operator);
+        bonus.sendCashBonus(user1, COURSE_A, MAX_CASH_A);
+
+        assertEq(usdc.balanceOf(user1), 0, "the superseded wallet was paid");
+        assertEq(usdc.balanceOf(recovery), MAX_CASH_A, "the recovery address got nothing");
+    }
+
+    /// @dev A frozen account takes no money out, and a bonus is money out.
+    function test_aFrozenAccountIsRefused() public {
+        vm.prank(operator);
+        managerRegistry.freeze(user1);
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(CryptoCourseBonus.AccountFrozen.selector, user1));
+        bonus.sendCashBonus(user1, COURSE_A, MAX_CASH_A);
+
+        assertFalse(bonus.isPaid(user1, COURSE_A));
     }
 }

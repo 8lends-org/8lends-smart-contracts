@@ -210,6 +210,7 @@ contract LeagueBonusTest is Setup {
     /// A league whose amount is still pending business input reverts loudly instead of marking the
     /// wallet, so the payout can be retried once the amount is configured.
     function test_zeroAmountLeague_revert_andDoesNotSetTheBit() public {
+        vm.prank(admin);
         league.setBonusAmount(LeagueBonus.League.Silver, 0);
 
         vm.prank(operator);
@@ -217,6 +218,8 @@ contract LeagueBonusTest is Setup {
         league.sendBonus(user1, LeagueBonus.League.Silver);
 
         assertEq(league.paidLeaguesMask(user1), 0, "bit not set");
+
+        vm.prank(admin);
 
         league.setBonusAmount(LeagueBonus.League.Silver, SILVER);
         vm.prank(operator);
@@ -393,6 +396,7 @@ contract LeagueBonusTest is Setup {
     // ── admin: changeable amounts ──
 
     function test_setBonusAmount_success() public {
+        vm.prank(admin);
         league.setBonusAmount(LeagueBonus.League.Gold, 150e6);
         assertEq(league.bonusAmount(LeagueBonus.League.Gold), 150e6);
 
@@ -401,20 +405,27 @@ contract LeagueBonusTest is Setup {
         assertEq(usdc.balanceOf(user1), 150e6);
     }
 
-    function test_setBonusAmount_revert_notOwner() public {
+    /// @dev The amounts are platform parameters and moved to the admin; the owner lost them too.
+    function test_setBonusAmount_revert_notAdmin() public {
         vm.prank(notOperator);
-        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", notOperator));
+        vm.expectRevert("Not an admin");
+        league.setBonusAmount(LeagueBonus.League.Gold, 150e6);
+
+        vm.prank(owner);
+        vm.expectRevert("Not an admin");
         league.setBonusAmount(LeagueBonus.League.Gold, 150e6);
     }
 
     /// `None` is not a league, so an amount for it would be dead config.
     function test_setBonusAmount_revert_none() public {
+        vm.prank(admin);
         vm.expectRevert("Invalid league");
         league.setBonusAmount(LeagueBonus.League.None, 10e6);
     }
 
     /// Each call touches exactly one league and leaves the others alone.
     function test_setBonusAmount_touchesOnlyTheGivenLeague() public {
+        vm.prank(admin);
         league.setBonusAmount(LeagueBonus.League.Gold, 120e6);
 
         assertEq(league.bonusAmount(LeagueBonus.League.Gold), 120e6);
@@ -427,6 +438,7 @@ contract LeagueBonusTest is Setup {
     function test_setBonusAmount_emitsEvent() public {
         vm.expectEmit(true, false, false, true, address(league));
         emit LeagueBonus.BonusAmountSet(LeagueBonus.League.Gold, 120e6);
+        vm.prank(admin);
         league.setBonusAmount(LeagueBonus.League.Gold, 120e6);
     }
 
@@ -531,9 +543,66 @@ contract LeagueBonusTest is Setup {
     /// @dev A league whose amount was zeroed is not claimable, and the check that says so is the
     ///      amount, not the paid flag: the user below has never been paid.
     function test_qualifiesForBonus_falseForALeagueWithNoAmount() public {
+        vm.prank(admin);
         league.setBonusAmount(LeagueBonus.League.Bronze, 0);
 
         assertFalse(league.qualifiesForBonus(user1, LeagueBonus.League.Bronze), "an unfunded league qualified");
         assertTrue(league.qualifiesForBonus(user1, LeagueBonus.League.Silver), "and the funded one still does");
+    }
+
+    /// @dev The mask is filed under the head of the chain, so a recovery wallet inherits what the
+    ///      old one already took — per league, the others stay open.
+    function test_aRecoveryWalletInheritsThePaidLeagues() public {
+        vm.prank(operator);
+        league.sendBonus(user1, LeagueBonus.League.Silver);
+
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        assertTrue(league.isLeaguePaid(recovery, LeagueBonus.League.Silver));
+        vm.prank(operator);
+        vm.expectRevert("League already paid");
+        league.sendBonus(recovery, LeagueBonus.League.Silver);
+
+        // A league the person never took is still theirs to take, from either wallet.
+        vm.prank(operator);
+        league.sendBonus(recovery, LeagueBonus.League.Gold);
+        assertTrue(league.isLeaguePaid(user1, LeagueBonus.League.Gold));
+    }
+
+    /// @dev The payout follows the chain even when the call names the superseded wallet.
+    function test_theBonusFollowsTheChainToTheRecoveryWallet() public {
+        address recovery = makeAddr("recoveryWallet");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(user1, recovery);
+
+        vm.prank(operator);
+        league.sendBonus(user1, LeagueBonus.League.Silver);
+
+        assertEq(usdc.balanceOf(user1), 0, "the superseded wallet was paid");
+        assertEq(usdc.balanceOf(recovery), SILVER, "the recovery address got nothing");
+    }
+
+    /// @dev A frozen account takes no money out, and a bonus is money out.
+    function test_aFrozenAccountIsRefused() public {
+        vm.prank(operator);
+        managerRegistry.freeze(user1);
+
+        vm.prank(operator);
+        vm.expectRevert("Account frozen");
+        league.sendBonus(user1, LeagueBonus.League.Silver);
+    }
+
+    /// @dev The batch here is all-or-nothing and tells the backend to filter with
+    ///      qualifiesForBonus first, so that filter has to know about the freeze — otherwise it
+    ///      hands back a list that reverts the whole call.
+    function test_qualifiesForBonus_isFalseWhileFrozen() public {
+        assertTrue(league.qualifiesForBonus(user1, LeagueBonus.League.Silver));
+
+        vm.prank(operator);
+        managerRegistry.freeze(user1);
+
+        assertFalse(league.qualifiesForBonus(user1, LeagueBonus.League.Silver));
     }
 }

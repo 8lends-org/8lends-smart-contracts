@@ -16,6 +16,10 @@ import "../interfaces/protocol/IManagerRegistry.sol";
 contract CustomBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
 
+    /// @notice What this implementation promises its callers, not a release number: it moves only
+    ///         when a change breaks them. No version at all is an older deployment.
+    uint256 public constant version = 1;
+
     IERC20 public usdc;
     IManagerRegistry public managerRegistry;
 
@@ -28,10 +32,13 @@ contract CustomBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
     mapping(uint8 => mapping(uint256 => uint256)) public campaignPaid;
     mapping(uint8 => mapping(uint256 => uint256)) public campaignBonusCount;
 
+    /// @notice `to` is where the money actually went: the user's own address, or the recovery
+    ///         address if their wallet was superseded.
     event CustomBonusPaid(
         bytes32 indexed paymentId,
         address indexed user,
         uint8 indexed bonusType,
+        address to,
         uint256 campaignId,
         uint256 amount
     );
@@ -103,6 +110,10 @@ contract CustomBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
 
         bytes32 paymentId = _paymentId(_user, _bonusType, _campaignId);
         require(!bonusPaid[paymentId], "Already paid");
+        // Both read on the address the money reaches, never on the caller: a superseded wallet
+        // must not be paid, and a frozen one must not be paid through.
+        address to = managerRegistry.recipientOf(_user);
+        require(!managerRegistry.isFrozen(to), "Account frozen");
         require(usdc.balanceOf(address(this)) >= _amount, "Insufficient USDC balance");
 
         bonusPaid[paymentId] = true;
@@ -111,18 +122,27 @@ contract CustomBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
         campaignPaid[_bonusType][_campaignId] += _amount;
         campaignBonusCount[_bonusType][_campaignId]++;
 
-        usdc.safeTransfer(_user, _amount);
+        usdc.safeTransfer(to, _amount);
 
-        emit CustomBonusPaid(paymentId, _user, _bonusType, _campaignId, _amount);
+        emit CustomBonusPaid(paymentId, _user, _bonusType, to, _campaignId, _amount);
     }
 
-    function _paymentId(address _user, uint8 _bonusType, uint256 _campaignId) internal pure returns (bytes32) {
-        return keccak256(abi.encode(_user, _bonusType, _campaignId));
+    /// @dev Hashed over the head of the chain: one person is one payment per campaign, whatever
+    ///      wallet they hold now.
+    function _paymentId(address _user, uint8 _bonusType, uint256 _campaignId) internal view returns (bytes32) {
+        return keccak256(abi.encode(managerRegistry.headOf(_user), _bonusType, _campaignId));
     }
 
     // ── Admin ──
 
-    function setKillSwitch(bool _enabled) external onlyOwner {
+    /// @dev Stopping has to work within the minute an incident lasts, so one key is enough.
+    ///      Restarting is a decision, so it takes the multisig.
+    function setKillSwitch(bool _enabled) external {
+        if (_enabled) {
+            if (msg.sender != owner()) require(managerRegistry.isAdmin(msg.sender), "Not an admin");
+        } else {
+            _checkOwner();
+        }
         killSwitch = _enabled;
         emit KillSwitchSet(_enabled);
     }
@@ -142,7 +162,7 @@ contract CustomBonus is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reen
 
     // ── Views ──
 
-    function paymentIdOf(address _user, uint8 _bonusType, uint256 _campaignId) external pure returns (bytes32) {
+    function paymentIdOf(address _user, uint8 _bonusType, uint256 _campaignId) external view returns (bytes32) {
         return _paymentId(_user, _bonusType, _campaignId);
     }
 
