@@ -4,7 +4,8 @@ Map of this tree. For how to build, test and deploy, see the [root README](../RE
 
 | Folder | Holds | Files |
 |---|---|---|
-| `core/` | The protocol: fundraising, rewards, access control, secondary market | 8 |
+| `core/` | The protocol: fundraising, rewards, access control, secondary market | 10 |
+| `legacy/` | Contracts still deployed but no longer used by the protocol: `LimitedSeller` | 1 |
 | `mandate/` | Auto-reinvest: the per-user escrow, its factory, the payout router | 7 |
 | `bonus/` | Five one-off campaigns and Easy Start, one file each, independent of each other | 6 |
 | `token/` | `Token` (8LNDS) and `BTC8L` | 2 |
@@ -39,7 +40,6 @@ flowchart LR
     Fundraise --> Oracle
     Fundraise --> Treasury
     Fundraise --> EscrowFactory
-    Fundraise --> LimitedSeller
     LimitedSeller --> Fundraise
     Market --> Fundraise
     MandateEscrowV1 --> Fundraise
@@ -79,9 +79,9 @@ flowchart LR
     Lending8 -.-> oracle2["price oracle"]
 ```
 
-`ManagerRegistry` is left out of both diagrams on purpose: sixteen contracts consult it — five in
-`core` (`Fundraise`, `RewardSystem`, `Rewards2`, `LimitedSeller`, `Market`), all six in `bonus/`,
-all three in `mandate/`, plus `EscrowFactory` and `Token` — and an arrow from each would bury
+`ManagerRegistry` is left out of both diagrams on purpose: sixteen contracts consult it — four in
+`core` (`Fundraise`, `RewardSystem`, `Rewards2`, `Market`), all six in `bonus/`,
+all three in `mandate/`, plus `EscrowFactory`, `Token` and `LimitedSeller` in `legacy/` — and an arrow from each would bury
 everything else.
 
 **The registry stands on the payout path, not beside it.** `requirePayoutAllowed` is not a

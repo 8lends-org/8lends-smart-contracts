@@ -1013,6 +1013,34 @@ contract MarketTest is Test, Eip712Signing {
         vm.stopPrank();
     }
 
+    function test_buy_revert_sellerContractSignatureDoesNotPassHere() public {
+        uint256 saleId = _sellAs(investor, PID, 10_000e6, 0);
+
+        Market.Sale memory sale = market.getSale(saleId);
+        vm.prank(owner);
+        mockFundraise.setInvestorInfo(sale.marketCell, PID, 30_000e6, 0);
+
+        vm.prank(owner);
+        usdc.mint(investor2, 10_000e6);
+
+        // The backend's own key, over a `Seller` purchase approval bound to the `Seller`: the
+        // other direction of the domain split.
+        address sellerContract = makeAddr("seller contract");
+        bytes32 structHash = keccak256(
+            abi.encode(
+                SELLER_BUY_TYPEHASH, investor2, uint256(1_000e18), uint256(25.2e6), bytes32(0), block.timestamp + 1 hours
+            )
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(backendPk, _eip712(sellerContract, structHash));
+        bytes memory sig = abi.encodePacked(r, s, v);
+
+        vm.startPrank(investor2);
+        usdc.approve(address(market), 10_000e6);
+        vm.expectRevert("Not trusted signer");
+        market.buy(saleId, sig);
+        vm.stopPrank();
+    }
+
     function test_buy_revert_sellerCannotBuyOwn() public {
         uint256 saleId = _sellAs(investor, PID, 10_000e6, 0);
 

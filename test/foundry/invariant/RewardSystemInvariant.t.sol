@@ -34,6 +34,12 @@ contract RewardSystemInvariantTest is Setup {
         token.mint(address(rewards2), 1e30);
         vm.stopPrank();
 
+        // A vesting per user from the start: its first week unlocks at once, so any claim the
+        // fuzzer makes can succeed and the guard below does not depend on the call order.
+        for (uint256 i = 0; i < userList.length; i++) {
+            handler.seedVesting(i, 1_000e18);
+        }
+
         targetContract(address(handler));
     }
 

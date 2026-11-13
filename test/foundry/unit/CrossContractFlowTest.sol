@@ -77,27 +77,6 @@ contract CrossContractFlowTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-068: investFromEscrow → limitedSeller.addEarnedLimit accrued
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP068_investFromEscrow_limitedSellerAccrued() public {
-        // GAP-068: investFromEscrow → limitedSeller.addEarnedLimit accrued
-        // LimitedSeller is not set in base Setup, so this verifies the call doesn't revert
-        // when limitedSeller == address(0) (the if guard in _invest skips it).
-        // If limitedSeller were set, addEarnedLimit(investor, amount) would be called.
-        uint256 pid = _createProject(100e6, 10_000e6);
-        AmlEscrow escrow = _createEscrow(investor);
-        uint256 reqId = _escrowInvest(escrow, investor, pid, 100e6, inviter);
-
-        // Should not revert even though limitedSeller is not set
-        vm.prank(backend);
-        escrowFactory.approveInvest(investor, reqId);
-
-        (uint256 investedAmount,) = fundraise.investorInfo(investor, pid);
-        assertEq(investedAmount, 100e6);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // GAP-069: USDC flow: escrow balance → 0, fundraise balance += amount
     // ─────────────────────────────────────────────────────────────────────────
 
