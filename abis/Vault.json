@@ -5,6 +5,16 @@
     "type": "constructor"
   },
   {
+    "inputs": [],
+    "name": "AccountCompromised",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "AccountFrozen",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "address",

@@ -103,6 +103,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     event TrustedSignerSet(address indexed signer);
     event ReserveSet(address indexed reserve);
     event VaultSet(address indexed vault);
+    event Migrated(address indexed owner, address indexed to, uint256 amount);
 
     error ZeroAddress();
     error ZeroAmount();
@@ -112,6 +113,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     error MultiplierBelowFloor();
     error ShareAboveMax();
     error AccountFrozen();
+    error AccountCompromised();
+    error NotCompromised();
     error AnnualMintCapReached(uint256 requested, uint256 left);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
@@ -235,6 +238,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         if (_tokenAmount == 0) revert ZeroAmount();
         if (block.timestamp > _deadline) revert SignatureExpired();
         if (managerRegistry.isFrozen(_buyer)) revert AccountFrozen();
+        if (managerRegistry.isCompromised(_buyer)) revert AccountCompromised();
 
         bytes32 structHash =
             keccak256(abi.encode(BUY_TYPEHASH, _buyer, _tokenAmount, _maxUsdcCost, _authNonce, _deadline));
@@ -266,12 +270,33 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
             _mint(inventory, _tokenAmount - onHand);
         }
 
-        // While `buyingEnabled` is false the token only moves to an address the registry calls a
-        // pool, so the buyer is marked for the length of this transfer and put back as found.
-        bool wasPool = managerRegistry.isPool(_buyer);
-        if (!wasPool) managerRegistry.setPoolStatusForReward(_buyer, true);
-        IERC20(address(token)).safeTransferFrom(inventory, _buyer, _tokenAmount);
-        if (!wasPool) managerRegistry.setPoolStatusForReward(_buyer, false);
+        _sendAsPool(inventory, _buyer, _tokenAmount);
+    }
+
+    /// @dev While `buyingEnabled` is false the token only moves to an address the registry calls a
+    ///      pool, so the receiver is marked for the length of this transfer and put back as found.
+    function _sendAsPool(address _from, address _to, uint256 _amount) private {
+        bool wasPool = managerRegistry.isPool(_to);
+        if (!wasPool) managerRegistry.setPoolStatusForReward(_to, true);
+        IERC20(address(token)).safeTransferFrom(_from, _to, _amount);
+        if (!wasPool) managerRegistry.setPoolStatusForReward(_to, false);
+    }
+
+    // ── Migration ──
+
+    /// @notice Moves a replaced wallet's 8LNDS to the address support named for it, as far as the
+    ///         old wallet approved this contract. Anyone may call; the tokens go nowhere else.
+    function migrate(address _owner) external nonReentrant {
+        if (!managerRegistry.isCompromised(_owner)) revert NotCompromised();
+        address to = managerRegistry.recipientOf(_owner);
+
+        IERC20 lnds = IERC20(address(token));
+        uint256 amount = Math.min(lnds.balanceOf(_owner), lnds.allowance(_owner, address(this)));
+        if (amount == 0) revert ZeroAmount();
+
+        _sendAsPool(_owner, to, amount);
+
+        emit Migrated(_owner, to, amount);
     }
 
     /// @dev One call site, on purpose: the risk of selling and minting in one contract is that a

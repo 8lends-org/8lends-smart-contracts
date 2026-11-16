@@ -6,6 +6,11 @@
   },
   {
     "inputs": [],
+    "name": "AccountCompromised",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "AccountFrozen",
     "type": "error"
   },
@@ -92,6 +97,11 @@
   {
     "inputs": [],
     "name": "MultiplierBelowFloor",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotCompromised",
     "type": "error"
   },
   {
@@ -205,6 +215,31 @@
       }
     ],
     "name": "Initialized",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "to",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
+    "name": "Migrated",
     "type": "event"
   },
   {
@@ -556,6 +591,19 @@
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "_owner",
+        "type": "address"
+      }
+    ],
+    "name": "migrate",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {

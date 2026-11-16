@@ -487,11 +487,12 @@ contract VaultTest is Setup {
     }
 
     function test_aClaimIsPaidWhereTheRegistrySays() public {
+        _queueOne();
+
+        // Replaced while the ticket waits.
         address recovery = makeAddr("recovery");
         vm.prank(owner);
         managerRegistry.setInvestorClaimAddress(holder, recovery);
-
-        _queueOne();
         _sendBack(custodian, 10e6);
 
         vm.prank(attacker);
@@ -667,6 +668,36 @@ contract VaultTest is Setup {
             }
             _assertBooksBalance();
         }
+    }
+
+    // ── Wallets in someone else's hands ──
+
+    function test_aFrozenWalletCannotSell() public {
+        vm.prank(holder);
+        managerRegistry.freeze(holder);
+
+        vm.startPrank(holder);
+        lnds.approve(address(vault), 100e18);
+        vm.expectRevert(Vault.AccountFrozen.selector);
+        vault.sell(100e18, 0);
+        vm.stopPrank();
+    }
+
+    function test_aReplacedWalletCannotSellButItsReplacementCan() public {
+        address recovery = makeAddr("recovery");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(holder, recovery);
+
+        vm.startPrank(holder);
+        lnds.approve(address(vault), 100e18);
+        vm.expectRevert(Vault.AccountCompromised.selector);
+        vault.sell(100e18, 0);
+        vm.stopPrank();
+
+        vm.prank(owner);
+        lnds.mint(recovery, 100e18);
+        // $42 over 2 100 tokens now.
+        assertEq(_sell(recovery, 100e18), 2e6);
     }
 
     // ── Placement ──

@@ -125,6 +125,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     error ZeroAmount();
     error AmountTooSmall();
     error NotAHolder();
+    error AccountFrozen();
+    error AccountCompromised();
     error NotAReserve();
     error ReserveInUse();
     error BelowMinimum(uint256 offered, uint256 minimum);
@@ -293,6 +295,9 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         if (_tokenAmount == 0) revert ZeroAmount();
         // Reserve addresses are outside the denominator, so they do not sell back.
         if (isReserve[msg.sender]) revert NotAHolder();
+        // A frozen wallet, or one support has replaced, is taken to be in someone else's hands.
+        if (managerRegistry.isFrozen(msg.sender)) revert AccountFrozen();
+        if (managerRegistry.isCompromised(msg.sender)) revert AccountCompromised();
 
         (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter) =
             _split(_tokenAmount);

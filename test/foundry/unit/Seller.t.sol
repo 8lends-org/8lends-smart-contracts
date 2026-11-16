@@ -477,6 +477,93 @@ contract SellerTest is Setup {
         _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
     }
 
+    function test_aReplacedBuyerIsRefused() public {
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(buyer, makeAddr("recovery"));
+
+        uint256 deadline = _now() + 1 hours;
+        bytes32 authNonce = _nextAuthNonce();
+
+        vm.expectRevert(Seller.AccountCompromised.selector);
+        _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
+    }
+
+    // ── Migration ──
+
+    function _replace(address _old, address _new) internal {
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(_old, _new);
+    }
+
+    function _approveMigration(address _old, uint256 _amount) internal {
+        vm.prank(_old);
+        lnds.approve(address(seller), _amount);
+    }
+
+    function test_migrationMovesTheTokensToTheReplacementWhoeverCalls() public {
+        _buy(1_000e18, 25.2e6);
+        address recovery = makeAddr("recovery");
+        _replace(buyer, recovery);
+        _approveMigration(buyer, type(uint256).max);
+        uint256 floorBefore = vault.floor();
+
+        vm.expectEmit(true, true, false, true, address(seller));
+        emit Seller.Migrated(buyer, recovery, 1_000e18);
+        vm.prank(attacker);
+        seller.migrate(buyer);
+
+        assertEq(lnds.balanceOf(recovery), 1_000e18);
+        assertEq(lnds.balanceOf(buyer), 0);
+        assertEq(lnds.balanceOf(attacker), 0);
+        assertFalse(managerRegistry.isPool(recovery), "put back as found");
+        assertEq(vault.floor(), floorBefore, "both wallets are in the denominator");
+    }
+
+    function test_migrationTakesNoMoreThanWasApproved() public {
+        _buy(1_000e18, 25.2e6);
+        address recovery = makeAddr("recovery");
+        _replace(buyer, recovery);
+        _approveMigration(buyer, 300e18);
+
+        seller.migrate(buyer);
+        assertEq(lnds.balanceOf(recovery), 300e18);
+        assertEq(lnds.balanceOf(buyer), 700e18);
+
+        vm.expectRevert(Seller.ZeroAmount.selector);
+        seller.migrate(buyer);
+    }
+
+    function test_aWalletNobodyReplacedCannotBeMigrated() public {
+        _buy(1_000e18, 25.2e6);
+        _approveMigration(buyer, type(uint256).max);
+
+        vm.expectRevert(Seller.NotCompromised.selector);
+        seller.migrate(buyer);
+    }
+
+    function test_aChainEndsAtItsLastAddress() public {
+        address a = makeAddr("a");
+        address b = makeAddr("b");
+        address c = makeAddr("c");
+        vm.startPrank(owner);
+        lnds.mint(a, 100e18);
+        lnds.mint(b, 50e18);
+        vm.stopPrank();
+
+        _replace(a, b);
+        _replace(b, c);
+        _approveMigration(a, type(uint256).max);
+        _approveMigration(b, type(uint256).max);
+
+        vm.prank(b);
+        seller.migrate(a);
+        vm.prank(attacker);
+        seller.migrate(b);
+
+        assertEq(lnds.balanceOf(c), 150e18);
+        assertEq(lnds.balanceOf(a) + lnds.balanceOf(b), 0);
+    }
+
     // ── Minting ──
 
     function test_anEmptyReserveIsRefilledByExactlyTheShortfall() public {
