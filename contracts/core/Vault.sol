@@ -8,30 +8,15 @@ import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
+import "../interfaces/protocol/IManagerRegistry.sol";
 
 /**
  * @title Vault
  * @notice Holds the USDC that backs 8LNDS, publishes the floor and buys tokens back at it.
- * @dev The floor is computed here on every read, with no oracle and no signature anywhere near
- *      the path out: the right to leave cannot depend on how fresh an attestation is.
- *
- *          floor = backing / denominator
- *          denominator = totalSupply - what the reserve addresses hold
- *
- *      The backing is kept on the books, not read off the balance. It grows by what comes in
- *      through `contribute` and falls by what goes out to holders; placement and its return do
- *      not touch it, because money with the custodian is still ours, carried at cost. What is
- *      out is then not stored but derived: `backing + queuedLiabilities - balance`. The point of
- *      that direction is what it does to USDC that arrives outside any function — it reads as a
- *      return of placed money while there is any, and as an excess over the backing after that.
- *      Never as backing: a stray transfer cannot overstate the floor, only fail to raise it.
- *
- *      Units follow `Buyback.price`: USDC, six decimals, per `1e18` tokens.
- *
- *      `queuedLiabilities` is written by the queue, not by anything here. It stands in the
- *      formula and in storage from the first deployment anyway, because adding the term later
- *      would mean recomputing a floor that has already been published, and moving the slots
- *      underneath a live proxy.
+ * @dev `floor = backing / denominator`, the denominator being the supply minus what the reserve
+ *      addresses hold. `backing` is kept on the books: it grows only through `contribute` and
+ *      falls only by payouts to holders, so a plain USDC transfer never raises the floor. What is
+ *      out with the custodian is derived as `backing + queuedLiabilities - balance`.
  */
 contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
@@ -67,15 +52,12 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     IERC20 public token;
     IERC20 public usdc;
 
+    IManagerRegistry public managerRegistry;
+
     /// @notice Everything standing behind the tokens in wallets — the numerator of the floor.
     /// @dev Grows by `contribute`, falls by buybacks and by promises written to the queue. Nothing
     ///      the owner does moves it, in either direction.
     uint256 public backing;
-
-    /// @notice USDC already owed to claims standing in the queue. Already taken out of `backing`
-    ///         when the promise was written, so that a claim is not counted twice.
-    /// @dev Written by the queue.
-    uint256 public queuedLiabilities;
 
     address public custodian;
 
@@ -98,6 +80,28 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     uint256 public bucketUsed;
     uint256 public bucketUpdatedAt;
 
+    struct Ticket {
+        address holder;
+        uint64 queuedAt;
+        uint256 tokenAmount;
+        uint256 usdcOwed;
+        uint256 claimed;
+        uint256 cumulativeBefore;
+    }
+
+    /// @dev The queue is one scale in USDC: each ticket occupies the stretch from `cumulativeBefore`
+    ///      to `cumulativeBefore + usdcOwed`, and the level standing against that scale is
+    ///      `queuePaid` plus the balance. A ticket is due the part of its own stretch under the
+    ///      level, less what it has already taken, so order needs no checking.
+    Ticket[] private _tickets;
+
+    /// @notice USDC already owed to claims standing in the queue. Already taken out of `backing`
+    ///         when the promise was written, so that a claim is not counted twice.
+    uint256 public queuedLiabilities;
+
+    /// @notice Everything the queue has ever been paid.
+    uint256 public queuePaid;
+
     event Bought(address indexed seller, uint256 tokenAmount, uint256 usdcAmount, uint256 floor);
     event Contributed(address indexed from, uint256 amount);
     event FundsPlaced(address indexed custodian, uint256 amount, uint256 placedCost);
@@ -106,6 +110,16 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     event CustodianSet(address indexed custodian);
     event ReserveStatusSet(address indexed reserve, bool status);
     event ReserveSet(address indexed reserve);
+    /// @notice The part of a buyback the free balance could not cover. `tokenAmount` is the whole
+    ///         sale's, the part paid on the spot is in the `Bought` beside it.
+    event Queued(
+        address indexed holder,
+        uint256 indexed ticketId,
+        uint256 tokenAmount,
+        uint256 usdcOwed,
+        uint256 queuedAt
+    );
+    event Claimed(address indexed holder, uint256 indexed ticketId, uint256 usdcAmount);
 
     error ZeroAddress();
     error ZeroAmount();
@@ -115,6 +129,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     error ReserveInUse();
     error BelowMinimum(uint256 offered, uint256 minimum);
     error NotEnoughUsdc(uint256 requested, uint256 available);
+    error NoSuchTicket();
+    error NothingToClaim();
     error NoCustodian();
     error QueueNotEmpty();
     error ExcessOnBalance(uint256 excess);
@@ -126,8 +142,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         _disableInitializers();
     }
 
-    function initialize(address _token, address _usdc) external initializer {
-        if (_token == address(0) || _usdc == address(0)) revert ZeroAddress();
+    function initialize(address _token, address _usdc, address _managerRegistry) external initializer {
+        if (_token == address(0) || _usdc == address(0) || _managerRegistry == address(0)) revert ZeroAddress();
 
         __Ownable_init(msg.sender);
         __ReentrancyGuard_init();
@@ -135,6 +151,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
         token = IERC20(_token);
         usdc = IERC20(_usdc);
+        managerRegistry = IManagerRegistry(_managerRegistry);
         bucketUpdatedAt = block.timestamp;
     }
 
@@ -268,9 +285,9 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
      * @notice Needs an `approve` to this contract first — the token has no `permit`.
      * @dev The tokens go straight to the reserve in this same transaction, so this contract never
      *      holds 8LNDS and never has to be excluded from its own denominator.
-     * @param _minUsdcOut The least the caller will accept. The floor is read at execution, so
-     *                    without this a sale sent before someone else's lands pays whatever the
-     *                    floor became.
+     * @param _minUsdcOut The least the caller will accept, the queued part included. The floor is
+     *                    read at execution, so without this a sale sent before someone else's
+     *                    lands pays whatever the floor became.
      */
     function sell(uint256 _tokenAmount, uint256 _minUsdcOut) external nonReentrant {
         if (_tokenAmount == 0) revert ZeroAmount();
@@ -284,19 +301,80 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         if (usdcAmount == 0) revert AmountTooSmall();
         if (usdcAmount < _minUsdcOut) revert BelowMinimum(usdcAmount, _minUsdcOut);
 
+        // What the free balance cannot cover waits behind everyone already queued; the tokens and
+        // the price are taken now either way.
         uint256 free = available();
-        if (usdcAmount > free) revert NotEnoughUsdc(usdcAmount, free);
+        uint256 paidNow = usdcAmount < free ? usdcAmount : free;
+        uint256 owed = usdcAmount - paidNow;
 
         backing -= usdcAmount;
         bucketUsed = usedAfter;
         bucketUpdatedAt = block.timestamp;
         totalBoughtTokens += _tokenAmount;
-        totalPaidUsdc += usdcAmount;
+        totalPaidUsdc += paidNow;
+        if (owed != 0) _queue(msg.sender, _tokenAmount, owed);
 
         token.safeTransferFrom(msg.sender, reserve, _tokenAmount);
-        usdc.safeTransfer(msg.sender, usdcAmount);
+        if (paidNow != 0) usdc.safeTransfer(msg.sender, paidNow);
 
-        emit Bought(msg.sender, _tokenAmount, usdcAmount, currentFloor);
+        emit Bought(msg.sender, _tokenAmount, paidNow, currentFloor);
+    }
+
+    // ── Queue ──
+
+    function _queue(address _holder, uint256 _tokenAmount, uint256 _owed) private {
+        uint256 ticketId = _tickets.length;
+        _tickets.push(
+            Ticket({
+                holder: _holder,
+                queuedAt: uint64(block.timestamp),
+                tokenAmount: _tokenAmount,
+                usdcOwed: _owed,
+                claimed: 0,
+                cumulativeBefore: queuePaid + queuedLiabilities
+            })
+        );
+        queuedLiabilities += _owed;
+
+        emit Queued(_holder, ticketId, _tokenAmount, _owed, block.timestamp);
+    }
+
+    function claimable(uint256 _ticketId) public view returns (uint256) {
+        if (_ticketId >= _tickets.length) revert NoSuchTicket();
+        Ticket storage t = _tickets[_ticketId];
+
+        uint256 level = queuePaid + usdc.balanceOf(address(this));
+        if (level <= t.cumulativeBefore) return 0;
+
+        uint256 reached = Math.min(level - t.cumulativeBefore, t.usdcOwed);
+        return reached - t.claimed;
+    }
+
+    /// @dev Permissionless: the caller picks the moment and pays the gas, the money goes where the
+    ///      registry says the holder is paid. The balance falls by exactly what `queuePaid` gains,
+    ///      so the level does not move and one claim never reduces what anybody else can take.
+    function claim(uint256 _ticketId) external nonReentrant {
+        uint256 amount = claimable(_ticketId);
+        if (amount == 0) revert NothingToClaim();
+
+        Ticket storage t = _tickets[_ticketId];
+        t.claimed += amount;
+        queuePaid += amount;
+        queuedLiabilities -= amount;
+        totalPaidUsdc += amount;
+
+        usdc.safeTransfer(managerRegistry.recipientOf(t.holder), amount);
+
+        emit Claimed(t.holder, _ticketId, amount);
+    }
+
+    function ticket(uint256 _ticketId) external view returns (Ticket memory) {
+        if (_ticketId >= _tickets.length) revert NoSuchTicket();
+        return _tickets[_ticketId];
+    }
+
+    function queueLength() external view returns (uint256) {
+        return _tickets.length;
     }
 
     // ── Placement ──

@@ -3,7 +3,6 @@ pragma solidity ^0.8.23;
 
 import "../Setup.sol";
 import {Vault} from "../../../contracts/core/Vault.sol";
-import {IFundraiseContribution} from "../../../contracts/interfaces/protocol/IFundraiseContribution.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 
@@ -22,7 +21,7 @@ contract FundraiseVaultContributionTest is Setup {
 
         vm.startPrank(owner);
         Vault impl = new Vault();
-        bytes memory initData = abi.encodeCall(Vault.initialize, (address(token), address(usdc)));
+        bytes memory initData = abi.encodeCall(Vault.initialize, (address(token), address(usdc), address(managerRegistry)));
         vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
         vm.stopPrank();
 
@@ -97,7 +96,7 @@ contract FundraiseVaultContributionTest is Setup {
         _investAs(investor, pid, INVEST, inviter);
 
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit IFundraiseContribution.PlatformFeeSplit(pid, 2_550e6, 450e6);
+        emit Fundraise.PlatformFeeSplit(pid, 2_550e6, 450e6);
         _fundProject(pid);
     }
 
@@ -105,7 +104,7 @@ contract FundraiseVaultContributionTest is Setup {
         _investAs(investor, pid, INVEST, inviter);
 
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit IFundraiseContribution.PlatformFeeSplit(pid, FEE, 0);
+        emit Fundraise.PlatformFeeSplit(pid, FEE, 0);
         _fundProject(pid);
     }
 
@@ -165,7 +164,7 @@ contract FundraiseVaultContributionTest is Setup {
     function test_setRate_atMaxPasses() public {
         vm.prank(owner);
         vm.expectEmit(false, false, false, true, address(fundraise));
-        emit IFundraiseContribution.VaultContributionSet(350_000);
+        emit Fundraise.VaultContributionSet(350_000);
         fundraise.setVaultContributionRate(350_000);
         assertEq(fundraise.vaultContributionRate(), 350_000);
     }
@@ -173,7 +172,7 @@ contract FundraiseVaultContributionTest is Setup {
     function test_setVault_emitsAndAcceptsZero() public {
         vm.startPrank(owner);
         vm.expectEmit(true, false, false, false, address(fundraise));
-        emit IFundraiseContribution.VaultSet(address(vault));
+        emit Fundraise.VaultSet(address(vault));
         fundraise.setVault(address(vault));
 
         fundraise.setVault(address(0));
@@ -246,9 +245,9 @@ contract FundraiseVaultContributionTest is Setup {
     function test_initializeVaultContribution_setsBothAndEmits() public {
         vm.startPrank(owner);
         vm.expectEmit(true, false, false, false, address(fundraise));
-        emit IFundraiseContribution.VaultSet(address(vault));
+        emit Fundraise.VaultSet(address(vault));
         vm.expectEmit(false, false, false, true, address(fundraise));
-        emit IFundraiseContribution.VaultContributionSet(RATE);
+        emit Fundraise.VaultContributionSet(RATE);
         fundraise.initializeVaultContribution(address(vault), RATE);
         vm.stopPrank();
 

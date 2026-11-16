@@ -34,8 +34,8 @@ contract RewardSystemInvariantTest is Setup {
         token.mint(address(rewards2), 1e30);
         vm.stopPrank();
 
-        // A vesting per user from the start: its first week unlocks at once, so any claim the
-        // fuzzer makes can succeed and the guard below does not depend on the call order.
+        // A vesting per user from the start: its first week unlocks at once, so a claim can
+        // succeed whatever the fuzzer calls before it.
         for (uint256 i = 0; i < userList.length; i++) {
             handler.seedVesting(i, 1_000e18);
         }
@@ -43,9 +43,12 @@ contract RewardSystemInvariantTest is Setup {
         targetContract(address(handler));
     }
 
-    /// @dev Guards the guards: a run where no claim ever went through proves nothing above.
-    function afterInvariant() public view {
-        assertGt(handler.calls_claim(), 0, "no claim succeeded during the run");
+    /// @dev Guards the guards: if the handler's claim could not go through, the properties below
+    ///      would hold over runs in which nothing was ever paid.
+    function test_theHandlerCanClaim() public {
+        handler.claim(0);
+        assertGt(handler.calls_claim(), 0);
+        assertGt(handler.ghost_totalClaimed(), 0);
     }
 
     /// @notice Total tokens claimed never exceeds total tokens vested

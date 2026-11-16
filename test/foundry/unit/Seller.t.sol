@@ -76,11 +76,15 @@ contract SellerTest is Setup {
 
         {
             Vault impl = new Vault();
-            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc3009)));
+            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc3009), address(managerRegistry)));
             vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
         }
         vault.setReserveStatus(address(reserve), true);
         vault.setReserve(address(reserve));
+
+        // Before the seller: its first year's cap is read from the supply it is initialised with.
+        if (_shelved != 0) lnds.mint(address(reserve), _shelved);
+        if (_wallets != 0) lnds.mint(makeAddr("other holders"), _wallets);
 
         {
             Seller impl = new Seller();
@@ -108,8 +112,6 @@ contract SellerTest is Setup {
         reserve.setRecipient(address(seller));
         reserve.setAllowance(type(uint256).max);
 
-        if (_shelved != 0) lnds.mint(address(reserve), _shelved);
-        if (_wallets != 0) lnds.mint(makeAddr("other holders"), _wallets);
         if (_backing != 0) {
             usdc3009.mint(owner, _backing);
             usdc3009.approve(address(vault), _backing);
@@ -534,5 +536,22 @@ contract SellerTest is Setup {
         assertEq(seller.mintAllowance(), lnds.totalSupply() / 10);
         _buy(60e18, 100e6);
         assertEq(seller.totalMinted(), 120e18);
+    }
+
+    function test_yearsSkippedWithoutAMintDoNotStackUp() public {
+        _deployStack(0, 1_000e18, 42e6);
+        uint256 opened = seller.mintYearStart();
+
+        vm.warp(opened + 3 * 365 days + 100 days);
+        _buy(60e18, 100e6);
+        assertEq(seller.mintYearStart(), opened + 3 * 365 days, "on the grid, not at the mint");
+
+        // One fresh cap for the year it landed in, not one per year that went by.
+        assertEq(seller.mintAllowance(), 40e18);
+
+        uint256 deadline = _now() + 1 hours;
+        bytes32 authNonce = _nextAuthNonce();
+        vm.expectRevert(abi.encodeWithSelector(Seller.AnnualMintCapReached.selector, 60e18, 40e18));
+        _submit(buyer, 60e18, 100e6, _sign(buyer, 60e18, 100e6, authNonce, deadline), authNonce, deadline);
     }
 }

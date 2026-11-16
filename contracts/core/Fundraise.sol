@@ -14,7 +14,6 @@ import "../interfaces/protocol/IManagerRegistry.sol";
 import "../interfaces/protocol/IRewardSystem.sol";
 import "../interfaces/protocol/IOracle.sol";
 import "../interfaces/protocol/IVault.sol";
-import "../interfaces/protocol/IFundraiseContribution.sol";
 
 import {IEscrowFactory} from "../interfaces/protocol/IEscrowFactory.sol";
 import {IMandateRouter} from "../mandate/interfaces/IMandateRouter.sol";
@@ -29,7 +28,7 @@ import {IMandateEscrowV1} from "../mandate/interfaces/IMandateEscrowV1.sol";
 /// Loans are unsecured on-chain by design. Borrower creditworthiness
 /// is assessed off-chain through underwriting. Legal recourse for
 /// non-repayment is handled through off-chain legal framework.
-contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable, IFundraiseContribution {
+contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     using SafeERC20 for IERC20;
 
     error IncorrectNonce();
@@ -109,6 +108,9 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable, IFundr
     event AmlGatewayUpdated(address indexed oldGateway, address indexed newGateway);
     event OracleUpdated(address oracle);
     event MandateRouterUpdated(address mandateRouter);
+    event PlatformFeeSplit(uint256 indexed projectId, uint256 toTreasury, uint256 toVault);
+    event VaultContributionSet(uint256 rate);
+    event VaultSet(address indexed vault);
 
     /// @notice Principal returned somewhere other than the investor. Silent when they coincide.
     event InvestmentRefunded(

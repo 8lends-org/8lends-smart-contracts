@@ -3,7 +3,6 @@ pragma solidity ^0.8.23;
 
 import "../Setup.sol";
 import {Vault} from "../../../contracts/core/Vault.sol";
-import {VaultHarness} from "../mocks/VaultHarness.sol";
 import {SupplyReserve} from "../../../contracts/core/SupplyReserve.sol";
 import {MockUSDC} from "../mocks/MockUSDC.sol";
 
@@ -11,7 +10,7 @@ import {MockUSDC} from "../mocks/MockUSDC.sol";
 ///      token carries ten million on the mock router, and a denominator nobody chose makes every
 ///      expected floor an artefact of the setup rather than of the formula.
 contract VaultTest is Setup {
-    VaultHarness public vault;
+    Vault public vault;
     SupplyReserve public reserve;
     Token public lnds;
 
@@ -41,9 +40,9 @@ contract VaultTest is Setup {
             reserve = new SupplyReserve(address(lnds));
             managerRegistry.setPoolStatus(address(reserve), true);
 
-            VaultHarness impl = new VaultHarness();
-            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc)));
-            vault = VaultHarness(address(new ERC1967Proxy(address(impl), initData)));
+            Vault impl = new Vault();
+            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry)));
+            vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
 
             vault.setReserveStatus(address(reserve), true);
             vault.setReserve(address(reserve));
@@ -75,6 +74,13 @@ contract VaultTest is Setup {
         vault.sell(_amount, 0);
         vm.stopPrank();
         paid = usdc.balanceOf(_who) - before;
+    }
+
+    /// @dev Sixty per cent out, then 1 000 tokens priced at $20.37 against $16.80 on chain: the
+    ///      holder is paid what is there and the remaining $3.57 becomes ticket 0.
+    function _queueOne() internal returns (uint256 paid) {
+        _place((BACKING * 60) / 100);
+        paid = _sell(holder, 1_000e18);
     }
 
     function _place(uint256 _amount) internal {
@@ -229,25 +235,6 @@ contract VaultTest is Setup {
 
     // ── Refusals ──
 
-    function test_aBuybackBeyondTheOnChainBalanceReverts() public {
-        // Only placement can make the vault short: with everything on chain, selling the whole
-        // denominator costs the backing at most. Once sixty per cent is out
-        // with the custodian, a sale the buffer cannot cover is refused rather than paid in part.
-        _place((BACKING * 60) / 100);
-
-        uint256 amount = 1_000e18;
-        (uint256 price, , ) = vault.quoteSplit(amount);
-        assertGt(price, usdc.balanceOf(address(vault)));
-
-        vm.startPrank(holder);
-        lnds.approve(address(vault), amount);
-        vm.expectRevert(
-            abi.encodeWithSelector(Vault.NotEnoughUsdc.selector, price, usdc.balanceOf(address(vault)))
-        );
-        vault.sell(amount, 0);
-        vm.stopPrank();
-    }
-
     function test_placedMoneyStillBacksTheFloor() public {
         _place(21e6);
 
@@ -259,12 +246,12 @@ contract VaultTest is Setup {
     }
 
     function test_whatTheQueueIsOwedIsNotBackingAnybodyElse() public {
-        vault.writePromise(21e6);
+        _queueOne();
 
-        assertEq(vault.backing(), BACKING - 21e6);
-        assertEq(vault.floor(), FLOOR / 2, "half the backing is spoken for");
-        assertEq(vault.available(), BACKING - 21e6, "and it is not free to pay out either");
-        assertEq(vault.placedCost(), 0, "a promise is not a placement");
+        assertEq(vault.backing(), BACKING - 20.37e6, "the whole sale left the backing");
+        assertEq(vault.queuedLiabilities(), 3.57e6);
+        assertEq(vault.available(), 0, "what is on chain is spoken for");
+        assertEq(vault.placedCost(), (BACKING * 60) / 100, "a promise is not a placement");
         _assertBooksBalance();
     }
 
@@ -430,6 +417,258 @@ contract VaultTest is Setup {
         assertEq(vault.bucketAvailable(), vault.bucketCapacity());
     }
 
+    // ── The queue ──
+
+    function test_aSaleBeyondTheFreeBalanceQueuesTheRest() public {
+        uint256 paid = _queueOne();
+
+        assertEq(paid, 16.8e6, "everything on chain");
+        assertEq(lnds.balanceOf(holder), 0, "the tokens are taken at once");
+        assertEq(vault.queueLength(), 1);
+
+        Vault.Ticket memory t = vault.ticket(0);
+        assertEq(t.holder, holder);
+        assertEq(t.tokenAmount, 1_000e18);
+        assertEq(t.usdcOwed, 3.57e6);
+        assertEq(t.cumulativeBefore, 0);
+        assertEq(t.queuedAt, block.timestamp);
+        assertEq(vault.claimable(0), 0);
+    }
+
+    function test_queueingDoesNotMoveTheFloorMoreThanPaying() public {
+        _queueOne();
+        // The same $21.63 over 1 000 tokens a sale paid in full leaves.
+        assertEq(vault.floor(), 21_630);
+    }
+
+    function test_aTicketKeepsWhatItWasPromised() public {
+        _queueOne();
+        _contribute(owner, 10e6);
+        assertGt(vault.floor(), 21_630);
+
+        assertEq(vault.ticket(0).usdcOwed, 3.57e6);
+        assertEq(vault.claimable(0), 3.57e6);
+
+        vault.claim(0);
+        assertEq(usdc.balanceOf(holder), 16.8e6 + 3.57e6);
+        assertEq(vault.queuedLiabilities(), 0);
+        _assertBooksBalance();
+    }
+
+    function test_aSaleBehindTheQueueWaitsItsTurn() public {
+        _queueOne();
+        uint256 paid = _sell(holder2, 100e18);
+        assertEq(paid, 0, "nothing on chain is free");
+
+        Vault.Ticket memory second = vault.ticket(1);
+        assertEq(second.cumulativeBefore, 3.57e6, "it starts where the first ends");
+
+        _sendBack(custodian, 2e6);
+        assertEq(vault.claimable(0), 2e6);
+        assertEq(vault.claimable(1), 0);
+        vm.expectRevert(Vault.NothingToClaim.selector);
+        vault.claim(1);
+
+        _sendBack(custodian, 10e6);
+        assertEq(vault.claimable(0), 3.57e6);
+        assertEq(vault.claimable(1), second.usdcOwed);
+        _assertBooksBalance();
+    }
+
+    function test_oneClaimDoesNotReduceAnother() public {
+        _queueOne();
+        _sell(holder2, 100e18);
+        _sendBack(custodian, 4e6);
+
+        uint256 before = vault.claimable(1);
+        assertGt(before, 0);
+        vault.claim(0);
+        assertEq(vault.claimable(1), before);
+    }
+
+    function test_aClaimIsPaidWhereTheRegistrySays() public {
+        address recovery = makeAddr("recovery");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(holder, recovery);
+
+        _queueOne();
+        _sendBack(custodian, 10e6);
+
+        vm.prank(attacker);
+        vault.claim(0);
+
+        assertEq(usdc.balanceOf(recovery), 3.57e6);
+        assertEq(usdc.balanceOf(attacker), 0, "whoever calls only pays the gas");
+    }
+
+    function test_aClaimIsPaidInParts() public {
+        _queueOne();
+        _sendBack(custodian, 1e6);
+        vault.claim(0);
+        _sendBack(custodian, 10e6);
+        vault.claim(0);
+
+        assertEq(vault.ticket(0).claimed, 3.57e6);
+        vm.expectRevert(Vault.NothingToClaim.selector);
+        vault.claim(0);
+    }
+
+    function test_aTicketIsAnnouncedWithItsHolder() public {
+        _queueOne();
+
+        vm.startPrank(holder2);
+        lnds.approve(address(vault), 100e18);
+        vm.expectEmit(true, true, false, false, address(vault));
+        emit Vault.Queued(holder2, 1, 0, 0, 0);
+        vault.sell(100e18, 0);
+        vm.stopPrank();
+
+        vm.expectRevert(Vault.NoSuchTicket.selector);
+        vault.claimable(2);
+    }
+
+    function test_aSecondWaveQueuesBehindWhatIsStillOwed() public {
+        _queueOne();
+        _sell(holder2, 100e18);
+        _sell(holder2, 100e18);
+        Vault.Ticket memory t1 = vault.ticket(1);
+        Vault.Ticket memory t2 = vault.ticket(2);
+
+        // Enough back for the first two and half of the third; the first two are paid.
+        _sendBack(custodian, 3.57e6 + t1.usdcOwed + t2.usdcOwed / 2);
+        vault.claim(0);
+        vault.claim(1);
+        assertEq(usdc.balanceOf(holder), 16.8e6 + 3.57e6, "the first holder has everything");
+        assertEq(vault.claimable(2), t2.usdcOwed / 2);
+
+        // Second wave while the third is still half owed: nothing is free, it all queues.
+        uint256 paid = _sell(holder2, 100e18);
+        assertEq(paid, 0);
+        Vault.Ticket memory t3 = vault.ticket(3);
+        assertEq(t3.cumulativeBefore, t2.cumulativeBefore + t2.usdcOwed, "it starts where the third ends");
+        assertEq(vault.claimable(2), t2.usdcOwed / 2, "the new ticket takes nothing from the old one");
+        assertEq(vault.claimable(3), 0);
+        _assertBooksBalance();
+
+        // Everything comes back with room to spare: both are paid in full, and a later sale is
+        // paid on the spot out of what is left over.
+        _arrive(20e6);
+        uint256 before2 = usdc.balanceOf(holder2);
+        vault.claim(2);
+        vault.claim(3);
+        assertEq(usdc.balanceOf(holder2) - before2, t2.usdcOwed + t3.usdcOwed);
+        assertEq(vault.queuedLiabilities(), 0);
+
+        (uint256 quoted, , ) = vault.quoteSplit(100e18);
+        assertEq(_sell(holder2, 100e18), quoted);
+        assertEq(vault.queueLength(), 4, "no new ticket");
+        _assertBooksBalance();
+    }
+
+    function test_aSaleOutOfTheSurplusLeavesTheUnclaimedTicketWhole() public {
+        _queueOne();
+        _sendBack(custodian, 10e6);
+        // Ticket 0 is covered but not collected; the surplus above it is free.
+        uint256 free = vault.available();
+        assertEq(free, 10e6 - 3.57e6);
+
+        _sell(holder2, 100e18);
+        assertEq(vault.claimable(0), 3.57e6, "a sale paid on the spot cannot reach it");
+        vault.claim(0);
+        _assertBooksBalance();
+    }
+
+    /// @dev Sales, returns and claims in any order, so that new tickets keep arriving while old
+    ///      ones are half paid: every ticket is paid in order, never more than it is owed, and once
+    ///      enough comes back every ticket and every sale has been paid exactly what it was priced.
+    function testFuzz_wavesOfSalesReturnsAndClaims(uint8[12] memory _ops, uint256[12] memory _sizes) public {
+        vm.prank(owner);
+        lnds.mint(holder2, 4_000e18);
+        _place((BACKING * 60) / 100);
+
+        uint256 priced;
+        uint256 paidOut;
+        for (uint256 k; k < 12; k++) {
+            uint256 op = _ops[k] % 3;
+            if (op == 0) {
+                uint256 amount = bound(_sizes[k], 1e18, 400e18);
+                if (amount > lnds.balanceOf(holder2)) continue;
+                (uint256 quoted, , ) = vault.quoteSplit(amount);
+                if (quoted == 0) continue;
+                priced += quoted;
+                paidOut += _sell(holder2, amount);
+            } else if (op == 1) {
+                _arrive(bound(_sizes[k], 0, 6e6));
+            } else {
+                uint256 n = vault.queueLength();
+                if (n == 0) continue;
+                uint256 id = bound(_sizes[k], 0, n - 1);
+                if (vault.claimable(id) == 0) continue;
+                uint256 before = usdc.balanceOf(holder2);
+                vault.claim(id);
+                paidOut += usdc.balanceOf(holder2) - before;
+            }
+            _assertQueueInOrder();
+            _assertBooksBalance();
+        }
+
+        // Enough back for everyone: whatever is still owed can be collected, to the unit.
+        _arrive(vault.queuedLiabilities());
+        for (uint256 i; i < vault.queueLength(); i++) {
+            if (vault.claimable(i) == 0) continue;
+            uint256 before = usdc.balanceOf(holder2);
+            vault.claim(i);
+            paidOut += usdc.balanceOf(holder2) - before;
+        }
+        assertEq(vault.queuedLiabilities(), 0);
+        assertEq(paidOut, priced, "every sale paid exactly what it was priced");
+    }
+
+    /// @dev USDC reaching the vault by a plain transfer, as the custodian's return does, without
+    ///      being bounded by what the custodian still holds.
+    function _arrive(uint256 _amount) internal {
+        if (_amount == 0) return;
+        vm.prank(owner);
+        usdc.mint(address(vault), _amount);
+    }
+
+    function _assertQueueInOrder() internal view {
+        uint256 n = vault.queueLength();
+        for (uint256 i; i < n; i++) {
+            Vault.Ticket memory t = vault.ticket(i);
+            assertLe(t.claimed + vault.claimable(i), t.usdcOwed);
+            if (i > 0 && vault.claimable(i) != 0) {
+                Vault.Ticket memory prev = vault.ticket(i - 1);
+                assertEq(prev.claimed + vault.claimable(i - 1), prev.usdcOwed, "a later ticket ahead of an earlier one");
+            }
+        }
+    }
+
+    /// @dev Any return pattern: what is due never exceeds what is owed, and a ticket is due
+    ///      anything only once every earlier one can be paid in full.
+    function testFuzz_theQueuePaysInOrder(uint256[4] memory _returns, uint256 _claimMask) public {
+        _queueOne();
+        _sell(holder2, 300e18);
+        _sell(holder2, 300e18);
+        uint256 n = vault.queueLength();
+
+        for (uint256 r; r < 4; r++) {
+            _sendBack(custodian, bound(_returns[r], 0, 5e6));
+            for (uint256 i; i < n; i++) {
+                if ((_claimMask >> (r * n + i)) & 1 == 1 && vault.claimable(i) != 0) vault.claim(i);
+            }
+            for (uint256 i; i < n; i++) {
+                Vault.Ticket memory t = vault.ticket(i);
+                assertLe(t.claimed + vault.claimable(i), t.usdcOwed);
+                if (i > 0 && vault.claimable(i) != 0) {
+                    Vault.Ticket memory prev = vault.ticket(i - 1);
+                    assertEq(prev.claimed + vault.claimable(i - 1), prev.usdcOwed);
+                }
+            }
+            _assertBooksBalance();
+        }
+    }
+
     // ── Placement ──
 
     function test_placementIsLoggedAtCost() public {
@@ -460,7 +699,7 @@ contract VaultTest is Setup {
     }
 
     function test_nothingLeavesWhileTheQueueIsOwed() public {
-        vault.writePromise(1);
+        _queueOne();
 
         vm.prank(owner);
         vm.expectRevert(Vault.QueueNotEmpty.selector);
@@ -471,7 +710,7 @@ contract VaultTest is Setup {
         vm.startPrank(owner);
         Vault impl = new Vault();
         Vault fresh = Vault(
-            address(new ERC1967Proxy(address(impl), abi.encodeCall(Vault.initialize, (address(lnds), address(usdc)))))
+            address(new ERC1967Proxy(address(impl), abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry)))))
         );
         usdc.mint(owner, 10e6);
         usdc.approve(address(fresh), 10e6);
@@ -580,8 +819,7 @@ contract VaultTest is Setup {
     }
 
     function test_sweepCannotReachWhatIsOutOrPromised() public {
-        _place(20e6);
-        vault.writePromise(5e6);
+        _queueOne();
 
         vm.prank(owner);
         vm.expectRevert(Vault.ZeroAmount.selector);
@@ -639,7 +877,7 @@ contract VaultTest is Setup {
         _assertBooksBalance();
         _sendBack(custodian, 4e6);
         _assertBooksBalance();
-        vault.writePromise(2e6);
+        _sell(holder2, 900e18);
         _assertBooksBalance();
         vm.prank(owner);
         usdc.mint(address(vault), 30e6);

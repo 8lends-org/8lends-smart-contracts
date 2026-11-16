@@ -7,23 +7,10 @@ import "@openzeppelin/contracts/access/Ownable.sol";
 
 /**
  * @title SupplyReserve
- * @notice Holds the 8LNDS that are not in anybody's wallet — the inventory the floor is computed
- *         against — and lets it out by one route only: an allowance to a single recipient.
- * @dev Not upgradeable, and that is the whole point. The floor is `totalSupply` minus the
- *      addresses of this reserve, so a transfer out to an address outside that list raises the
- *      denominator and drops the floor for every holder. A Safe marked `isPool` can do that with
- *      one signature; a contract with no transfer function cannot do it at all. An upgradeable
- *      contract would fail the other way round — the upgrade key would be worth the inventory.
- *
- *      What that costs: a mistake here is not fixed by an upgrade. It is fixed by deploying a new
- *      reserve and moving the inventory, which is why `Vault` keeps the list of reserve addresses
- *      mutable. The move itself goes through this same recipient slot — the new reserve is set as
- *      the recipient and pulls the balance — so there is still no second way out.
- *
- *      No delay on the recipient change, on purpose. The recipient is the owner's own contract,
- *      and the owner can upgrade it and raise the allowance in the same breath; a delay on the
- *      one path the owner does not need protects nothing and costs a transaction on every move.
- *      What the inventory is protected by is the allowance: who may pull, and how much.
+ * @notice Holds the 8LNDS outside the denominator and lets it out only through an allowance to
+ *         one recipient.
+ * @dev Not upgradeable and with no transfer function, so the inventory has no other way out. A
+ *      mistake is fixed by deploying a new reserve and pulling the inventory into it.
  */
 contract SupplyReserve is Ownable {
     using SafeERC20 for IERC20;

@@ -17,33 +17,10 @@ import "../interfaces/token/IERC3009.sol";
 
 /**
  * @title Seller
- * @notice Sells 8LNDS out of the reserve at `multiplier × floor`, and mints against full backing
- *         when the reserve runs dry. One contract, because the two share an invariant: written
- *         twice it would be checked twice and agreed once.
- * @dev Two things never bend, whatever the parameters say.
- *
- *      1. Nothing is sold below the floor. The multiplier cannot be set under `1.0`.
- *      2. The floor weight of every token sold reaches the vault in the same transaction.
- *         Otherwise the sold token joins the denominator without adding backing, and the floor
- *         falls for everybody.
- *
- *      Only the markup is split, and the share of it that goes to the vault is a parameter.
- *
- *      Volume is not counted here and not capped here: the right to buy, the league and how much
- *      this address may take are all in the backend's signature. The reason is not that it is
- *      easier to write — it is that the rule will change. On a backend that costs a deploy; in
- *      the contract that holds the money it would cost an upgrade, a storage-layout review and
- *      another audit.
- *
- *      A purchase is paid by the buyer's EIP-3009 authorisation rather than an allowance, so there
- *      is no `approve` and no transaction from the buyer. That also settles replay: the
- *      authorisation's nonce is spent by USDC on first use and the backend's signature is bound to
- *      it, so neither signature outlives the other. A nonce of our own would repeat that work and
- *      impose an order on signatures the backend issues in parallel.
- *
- *      The right to mint comes from the `rewards2Address` slot of the registry.
- *      That slot also makes `setPoolStatusForReward` reachable, which is what lets a sale deliver
- *      a token to an ordinary wallet while `buyingEnabled` is false.
+ * @notice Sells 8LNDS out of the reserve at `multiplier × floor`, and mints when the reserve runs dry.
+ * @dev Nothing is sold below the floor, and the floor weight of every token sold reaches the vault
+ *      in the same transaction; only the markup is split. Volume limits live in the backend's
+ *      signature. Payment is an EIP-3009 authorisation, whose nonce makes a purchase single-use.
  */
 contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
@@ -171,6 +148,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         treasury = _treasury;
         trustedSigner = _trustedSigner;
         priceMultiplier = _priceMultiplier;
+        mintYearStart = block.timestamp;
+        mintYearCap = _yearCap();
 
         emit PriceMultiplierSet(_priceMultiplier);
         emit TreasurySet(_treasury);
@@ -316,16 +295,21 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     function _rollMintYear() private {
         if (block.timestamp >= mintYearStart + MINT_YEAR) {
             (mintYearCap, mintedThisYear) = _mintYear();
-            mintYearStart = block.timestamp;
+            // On the grid of years since initialisation, however many passed without a mint.
+            mintYearStart += ((block.timestamp - mintYearStart) / MINT_YEAR) * MINT_YEAR;
         }
     }
 
     /// @dev The year as a mint would find it now: a new one if the running one is over.
     function _mintYear() private view returns (uint256 cap, uint256 minted) {
         if (block.timestamp >= mintYearStart + MINT_YEAR) {
-            return (Math.mulDiv(IERC20(address(token)).totalSupply(), MAX_ANNUAL_MINT_RATE, BASIS_POINTS), 0);
+            return (_yearCap(), 0);
         }
         return (mintYearCap, mintedThisYear);
+    }
+
+    function _yearCap() private view returns (uint256) {
+        return Math.mulDiv(IERC20(address(token)).totalSupply(), MAX_ANNUAL_MINT_RATE, BASIS_POINTS);
     }
 
     function _mintLeft() private view returns (uint256) {
