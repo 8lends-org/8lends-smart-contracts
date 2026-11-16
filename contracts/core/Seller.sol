@@ -53,6 +53,9 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
 
     uint256 public constant BASIS_POINTS = 1e6;
 
+    /// @notice Prices are per one whole 8LNDS, `10 ** TOKEN_DECIMALS` units.
+    uint256 public constant TOKEN_DECIMALS = 18;
+
     /// @notice The most that may be minted in any one year, as a share of the supply the year
     ///         opened with. In the contract, not in a policy.
     uint256 public constant MAX_ANNUAL_MINT_RATE = 100_000;
@@ -185,7 +188,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
 
     /// @notice Rounded up: the buyer pays the fraction, so the floor weight is always fully covered.
     function quote(uint256 _tokenAmount) public view returns (uint256) {
-        return Math.mulDiv(_tokenAmount, unitPrice(), 1e18, Math.Rounding.Ceil);
+        return Math.mulDiv(_tokenAmount, unitPrice(), 10 ** TOKEN_DECIMALS, Math.Rounding.Ceil);
     }
 
     // ── Buying ──
@@ -264,13 +267,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
 
         // Up, both of them: the buyer covers the fractions, so the vault is never left short of
         // the floor weight by a rounding.
-        uint256 floorPart = Math.mulDiv(_tokenAmount, sale.floorPrice, 1e18, Math.Rounding.Ceil);
-        sale.cost = Math.mulDiv(
-            _tokenAmount,
-            Math.mulDiv(sale.floorPrice, priceMultiplier, BASIS_POINTS),
-            1e18,
-            Math.Rounding.Ceil
-        );
+        uint256 floorPart = Math.mulDiv(_tokenAmount, sale.floorPrice, 10 ** TOKEN_DECIMALS, Math.Rounding.Ceil);
+        sale.cost = quote(_tokenAmount);
         if (sale.cost > _maxUsdcCost) revert PriceAboveCap(sale.cost, _maxUsdcCost);
 
         sale.toVault = floorPart + Math.mulDiv(sale.cost - floorPart, vaultMarkupShare, BASIS_POINTS);
@@ -302,7 +300,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     ///      the right is reachable from exactly one place, under a cap the chain enforces.
     function _mint(address _to, uint256 _amount) private {
         _rollMintYear();
-        uint256 left = mintYearCap > mintedThisYear ? mintYearCap - mintedThisYear : 0;
+        uint256 left = _mintLeft();
         if (_amount > left) revert AnnualMintCapReached(_amount, left);
 
         mintedThisYear += _amount;
@@ -317,17 +315,26 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     ///      cannot raise its own ceiling, and a series of calls adds up to the same limit as one.
     function _rollMintYear() private {
         if (block.timestamp >= mintYearStart + MINT_YEAR) {
+            (mintYearCap, mintedThisYear) = _mintYear();
             mintYearStart = block.timestamp;
-            mintYearCap = Math.mulDiv(IERC20(address(token)).totalSupply(), MAX_ANNUAL_MINT_RATE, BASIS_POINTS);
-            mintedThisYear = 0;
         }
     }
 
-    function mintAllowance() external view returns (uint256) {
+    /// @dev The year as a mint would find it now: a new one if the running one is over.
+    function _mintYear() private view returns (uint256 cap, uint256 minted) {
         if (block.timestamp >= mintYearStart + MINT_YEAR) {
-            return Math.mulDiv(IERC20(address(token)).totalSupply(), MAX_ANNUAL_MINT_RATE, BASIS_POINTS);
+            return (Math.mulDiv(IERC20(address(token)).totalSupply(), MAX_ANNUAL_MINT_RATE, BASIS_POINTS), 0);
         }
-        return mintYearCap > mintedThisYear ? mintYearCap - mintedThisYear : 0;
+        return (mintYearCap, mintedThisYear);
+    }
+
+    function _mintLeft() private view returns (uint256) {
+        (uint256 cap, uint256 minted) = _mintYear();
+        return cap > minted ? cap - minted : 0;
+    }
+
+    function mintAllowance() external view returns (uint256) {
+        return _mintLeft();
     }
 
     // ── Parameters ──

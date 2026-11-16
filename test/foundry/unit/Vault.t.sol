@@ -168,14 +168,14 @@ contract VaultTest is Setup {
     // ── Buyback ──
 
     function test_sellPaysTheFloorAndShelvesTheTokens() public {
-        uint256 paid = _sell(holder, 1_000e18);
+        uint256 paid = _sell(holder, 400e18);
 
-        assertEq(paid, 21e6, "1 000 tokens at $0.021");
-        assertEq(lnds.balanceOf(holder), 0);
+        assertEq(paid, 8.4e6, "400 tokens at $0.021");
+        assertEq(lnds.balanceOf(holder), 600e18);
         assertEq(lnds.balanceOf(address(vault)), 0, "the vault never holds 8LNDS");
-        assertEq(lnds.balanceOf(address(reserve)), SHELVED + 1_000e18);
-        assertEq(usdc.balanceOf(address(vault)), BACKING - 21e6);
-        assertEq(vault.backing(), BACKING - 21e6, "what went to the holder left the books too");
+        assertEq(lnds.balanceOf(address(reserve)), SHELVED + 400e18);
+        assertEq(usdc.balanceOf(address(vault)), BACKING - 8.4e6);
+        assertEq(vault.backing(), BACKING - 8.4e6, "what went to the holder left the books too");
         _assertBooksBalance();
     }
 
@@ -192,28 +192,29 @@ contract VaultTest is Setup {
         assertGe(vault.floor(), floorBefore);
     }
 
-    function test_quoteMatchesWhatIsPaid() public {
-        uint256 quoted = vault.quote(500e18);
+    function test_quoteSplitMatchesWhatIsPaid() public {
+        (uint256 quoted, , ) = vault.quoteSplit(500e18);
         uint256 paid = _sell(holder, 500e18);
         assertEq(paid, quoted);
     }
 
     function test_theFloorIsReadOnEverySale() public {
-        _sell(holder, 1_000e18);
+        _sell(holder, 200e18);
+        vm.warp(block.timestamp + 30 days);
 
-        // Half the backing left over half the holders: the floor is where it was, and the second
-        // seller is paid against the state the first one left, not against a cached number.
+        // A tenth of the backing left with a tenth of the tokens: the floor is where it was, and the
+        // second seller is paid against the state the first one left, not against a cached number.
         assertEq(vault.floor(), FLOOR);
-        uint256 paid = _sell(holder2, 1_000e18);
-        assertEq(paid, 21e6);
+        uint256 paid = _sell(holder2, 200e18);
+        assertEq(paid, 4.2e6);
     }
 
     function test_totalsAccumulate() public {
-        _sell(holder, 400e18);
+        _sell(holder, 200e18);
         _sell(holder2, 100e18);
 
-        assertEq(vault.totalBoughtTokens(), 500e18);
-        assertEq(vault.totalPaidUsdc(), 8.4e6 + 2.1e6, "$0.021 both times: the first sale did not move the floor");
+        assertEq(vault.totalBoughtTokens(), 300e18);
+        assertEq(vault.totalPaidUsdc(), 4.2e6 + 2.1e6, "$0.021 both times: the first sale did not move the floor");
     }
 
     // ── Who may sell ──
@@ -230,12 +231,12 @@ contract VaultTest is Setup {
 
     function test_aBuybackBeyondTheOnChainBalanceReverts() public {
         // Only placement can make the vault short: with everything on chain, selling the whole
-        // denominator costs exactly the backing and a rounding less. Once sixty per cent is out
+        // denominator costs the backing at most. Once sixty per cent is out
         // with the custodian, a sale the buffer cannot cover is refused rather than paid in part.
         _place((BACKING * 60) / 100);
 
         uint256 amount = 1_000e18;
-        uint256 price = vault.quote(amount);
+        (uint256 price, , ) = vault.quoteSplit(amount);
         assertGt(price, usdc.balanceOf(address(vault)));
 
         vm.startPrank(holder);
@@ -277,9 +278,9 @@ contract VaultTest is Setup {
 
     function test_aSaleBelowTheCallersMinimumReverts() public {
         vm.startPrank(holder);
-        lnds.approve(address(vault), 1_000e18);
-        vm.expectRevert(abi.encodeWithSelector(Vault.BelowMinimum.selector, 21e6, 21e6 + 1));
-        vault.sell(1_000e18, 21e6 + 1);
+        lnds.approve(address(vault), 400e18);
+        vm.expectRevert(abi.encodeWithSelector(Vault.BelowMinimum.selector, 8.4e6, 8.4e6 + 1));
+        vault.sell(400e18, 8.4e6 + 1);
         vm.stopPrank();
     }
 
@@ -287,6 +288,146 @@ contract VaultTest is Setup {
         vm.prank(holder);
         vm.expectRevert(Vault.ZeroAmount.selector);
         vault.sell(0, 0);
+    }
+
+    // ── The bucket ──
+    // A fifth of the 2 000 tokens in wallets: 400 can leave at the floor before the discount.
+
+    function test_theOverflowIsPaidAtTheDiscountInTheSameSale() public {
+        (uint256 total, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(1_000e18);
+        assertEq(atFloor, 8.4e6, "400 at $0.021");
+        assertEq(atDiscount, 11.97e6, "600 at $0.01995");
+
+        uint256 paid = _sell(holder, 1_000e18);
+
+        assertEq(paid, total);
+        assertEq(paid, 20.37e6);
+        assertEq(vault.bucketAvailable(), 0);
+        _assertBooksBalance();
+    }
+
+    function test_aSaleThatFitsIsPaidAtTheFloorThoughItShrinksTheBucket() public {
+        assertEq(vault.bucketAvailable(), 400e18);
+
+        (, , uint256 atDiscount) = vault.quoteSplit(400e18);
+        assertEq(atDiscount, 0, "measured against the bucket the seller saw");
+        assertEq(_sell(holder, 400e18), 8.4e6);
+    }
+
+    function test_aDiscountedSaleRaisesTheFloor() public {
+        _sell(holder, 1_000e18);
+        // $21.63 left over 1 000 tokens.
+        assertEq(vault.floor(), 21_630);
+    }
+
+    function test_theBucketRefillsLinearlyInThirtyDays() public {
+        _sell(holder, 400e18);
+        uint256 capacity = vault.bucketCapacity();
+        assertEq(capacity, 320e18, "a fifth of the 1 600 still in wallets");
+
+        vm.warp(block.timestamp + 15 days);
+        assertEq(vault.bucketAvailable(), capacity / 2);
+
+        vm.warp(block.timestamp + 15 days);
+        assertEq(vault.bucketAvailable(), capacity);
+    }
+
+    function test_aShrinkingFloatDoesNotMoveTheDayTheBucketIsFull() public {
+        uint256 soldAt = block.timestamp;
+        _sell(holder, 400e18);
+        vm.warp(soldAt + 16 days);
+
+        uint256 used = vault.bucketUsed();
+        // A fifth of the float leaves the denominator without a sale.
+        vm.prank(holder2);
+        lnds.transfer(address(reserve), 320e18);
+        assertEq(vault.bucketCapacity(), 256e18);
+        assertEq(vault.bucketUsed(), used);
+        assertApproxEqAbs(vault.bucketAvailable(), uint256(256e18) * 16 / 30, 1e3, "the same share, of less");
+
+        vm.warp(soldAt + 30 days - 1);
+        assertLt(vault.bucketAvailable(), 256e18);
+        vm.warp(soldAt + 30 days);
+        assertEq(vault.bucketAvailable(), 256e18);
+    }
+
+    function test_aGrowingFloatDoesNotMoveTheDayTheBucketIsFull() public {
+        uint256 soldAt = block.timestamp;
+        _sell(holder, 400e18);
+        vm.warp(soldAt + 16 days);
+
+        vm.prank(owner);
+        lnds.mint(holder2, 320e18);
+        assertEq(vault.bucketCapacity(), 384e18);
+        assertApproxEqAbs(vault.bucketAvailable(), uint256(384e18) * 16 / 30, 1e3, "the same share, of more");
+
+        vm.warp(soldAt + 30 days - 1);
+        assertLt(vault.bucketAvailable(), 384e18);
+        vm.warp(soldAt + 30 days);
+        assertEq(vault.bucketAvailable(), 384e18);
+    }
+
+    function test_quoteSplitMatchesASaleAfterAPartialRefill() public {
+        _sell(holder, 400e18);
+        vm.warp(block.timestamp + 7 days);
+
+        (uint256 total, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(500e18);
+        assertGt(atFloor, 0);
+        assertGt(atDiscount, 0);
+        assertEq(_sell(holder2, 500e18), total);
+        _assertBooksBalance();
+    }
+
+    function test_anEmptyBucketCapacityDoesNotRevert() public {
+        // Four wei in wallets: a fifth of that rounds to nothing.
+        vm.startPrank(holder);
+        lnds.transfer(address(reserve), IN_WALLETS / 2 - 4);
+        vm.stopPrank();
+        vm.prank(holder2);
+        lnds.transfer(address(reserve), IN_WALLETS / 2);
+        assertEq(vault.bucketCapacity(), 0);
+
+        uint256 floorBefore = vault.floor();
+        uint256 paid = _sell(holder, 4);
+        assertEq(paid, (4 * floorBefore * 95) / 100 / 1e18, "all of it past the bucket");
+    }
+
+    /// @dev Any order of sales, waits and float changes: every sale is paid what was quoted,
+    ///      between 95% and 100% of the floor, the floor never falls, and thirty days after the
+    ///      last sale the bucket is full.
+    function testFuzz_theBucketHoldsItsPromises(uint256[3] memory _amounts, uint256[3] memory _waits, uint256 _minted)
+        public
+    {
+        vm.prank(owner);
+        lnds.mint(holder2, bound(_minted, 1, 4_000e18));
+
+        uint256 lastSale = block.timestamp;
+        for (uint256 i; i < 3; i++) {
+            vm.warp(block.timestamp + bound(_waits[i], 0, 40 days));
+
+            uint256 amount = bound(_amounts[i], 1e15, lnds.balanceOf(holder2) / 3 + 1e15);
+            if (amount > lnds.balanceOf(holder2)) amount = lnds.balanceOf(holder2);
+
+            uint256 floorBefore = vault.floor();
+            (uint256 quoted, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(amount);
+            uint256 room = vault.bucketAvailable();
+            if (quoted == 0) continue;
+
+            uint256 paid = _sell(holder2, amount);
+            lastSale = block.timestamp;
+
+            assertEq(paid, quoted);
+            assertEq(paid, atFloor + atDiscount);
+            assertLe(paid, (amount * floorBefore) / 1e18);
+            assertGe(paid + 2, (amount * floorBefore * 95) / 100 / 1e18);
+            if (amount <= room) assertEq(atDiscount, 0);
+            assertGe(vault.floor(), floorBefore);
+            assertLe(vault.bucketUsed(), 1e18);
+            _assertBooksBalance();
+        }
+
+        vm.warp(lastSale + 30 days);
+        assertEq(vault.bucketAvailable(), vault.bucketCapacity());
     }
 
     // ── Placement ──

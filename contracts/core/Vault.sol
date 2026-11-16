@@ -41,11 +41,28 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     uint256 public constant BASIS_POINTS = 1e6;
 
+    /// @notice The floor is priced per one whole 8LNDS, `10 ** TOKEN_DECIMALS` units.
+    uint256 public constant TOKEN_DECIMALS = 18;
+
+    /// @notice All of the bucket, as a share.
+    /// @dev Far finer than `BASIS_POINTS`: a second of refill is one part in 2 592 000, which would
+    ///      round to nothing there.
+    uint256 public constant BUCKET_FULL = 1e18;
+
     /// @notice The least of the backing that must still be on chain after a placement. Checked at
     ///         `placeFunds` and nowhere else: a buffer that buybacks later eat
     ///         into is restored by the custodian sending money back, not caught.
     /// @dev A setter would need a lower bound of its own, and nobody has asked for one.
     uint256 public constant MIN_BUFFER = 400_000;
+
+    /// @notice The bucket's share of the denominator: what can leave at the floor in thirty days.
+    uint256 public constant BUCKET_SHARE = 200_000;
+
+    uint256 public constant BUCKET_REFILL = 30 days;
+
+    /// @notice What a token past the bucket is paid, as a share of the floor. Part of the public
+    ///         promise, so it is not a parameter.
+    uint256 public constant DISCOUNT_PRICE = 950_000;
 
     IERC20 public token;
     IERC20 public usdc;
@@ -73,6 +90,13 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     uint256 public totalBoughtTokens;
     uint256 public totalPaidUsdc;
+
+    /// @notice How much of the bucket is used, `BUCKET_FULL` being all of it, as of `bucketUpdatedAt`.
+    /// @dev A share rather than a token count: the capacity follows the denominator, and a share
+    ///      drains on the same clock whatever the capacity does, so a change of the float resizes
+    ///      the bucket without moving the day it is full again.
+    uint256 public bucketUsed;
+    uint256 public bucketUpdatedAt;
 
     event Bought(address indexed seller, uint256 tokenAmount, uint256 usdcAmount, uint256 floor);
     event Contributed(address indexed from, uint256 amount);
@@ -111,6 +135,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
         token = IERC20(_token);
         usdc = IERC20(_usdc);
+        bucketUpdatedAt = block.timestamp;
     }
 
     // ── The floor ──
@@ -135,13 +160,67 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     function floor() public view returns (uint256) {
         uint256 den = denominator();
         if (den == 0) return 0;
-        return Math.mulDiv(backing, 1e18, den);
+        return Math.mulDiv(backing, 10 ** TOKEN_DECIMALS, den);
     }
 
+    /// @notice What a buyback pays, split into USDC paid at the floor and USDC paid at the
+    ///         discount. A buyback that spills over the bucket does not pay the same per token
+    ///         across the whole amount, and the holder sees that before signing.
     /// @dev Down, always. At a buyback priced exactly at the floor there is no slack, so rounding
     ///      up would drop the floor on the second transaction.
-    function quote(uint256 _tokenAmount) public view returns (uint256) {
-        return Math.mulDiv(_tokenAmount, floor(), 1e18);
+    function quoteSplit(uint256 _tokenAmount)
+        public
+        view
+        returns (uint256 usdcOut, uint256 atFloor, uint256 atDiscount)
+    {
+        (, atFloor, atDiscount, ) = _split(_tokenAmount);
+        usdcOut = atFloor + atDiscount;
+    }
+
+    // ── The bucket ──
+
+    function bucketCapacity() public view returns (uint256) {
+        return Math.mulDiv(denominator(), BUCKET_SHARE, BASIS_POINTS);
+    }
+
+    /// @notice Tokens that can be sold at the floor right now.
+    function bucketAvailable() public view returns (uint256) {
+        return _bucketRoom(bucketCapacity(), _bucketUsedNow());
+    }
+
+    /// @dev Rounded down, so the bucket drains no faster than it should.
+    function _bucketUsedNow() private view returns (uint256) {
+        uint256 drained = Math.mulDiv(block.timestamp - bucketUpdatedAt, BUCKET_FULL, BUCKET_REFILL);
+        uint256 used = bucketUsed;
+        return used > drained ? used - drained : 0;
+    }
+
+    function _bucketRoom(uint256 _capacity, uint256 _used) private pure returns (uint256) {
+        return Math.mulDiv(_capacity, BUCKET_FULL - _used, BUCKET_FULL);
+    }
+
+    /// @dev Everything is read before the sale: the capacity it is measured against is the one the
+    ///      seller saw, even though the sale itself shrinks the denominator.
+    function _split(uint256 _tokenAmount)
+        private
+        view
+        returns (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter)
+    {
+        currentFloor = floor();
+
+        uint256 capacity = bucketCapacity();
+        usedAfter = _bucketUsedNow();
+        uint256 room = _bucketRoom(capacity, usedAfter);
+        uint256 tokensAtFloor = _tokenAmount < room ? _tokenAmount : room;
+
+        atFloor = Math.mulDiv(tokensAtFloor, currentFloor, 10 ** TOKEN_DECIMALS);
+        atDiscount = Math.mulDiv(_tokenAmount - tokensAtFloor, currentFloor * DISCOUNT_PRICE, 10 ** TOKEN_DECIMALS * BASIS_POINTS);
+
+        // Up, so the bucket never reads roomier than it is.
+        if (tokensAtFloor != 0) {
+            usedAfter += Math.mulDiv(tokensAtFloor, BUCKET_FULL, capacity, Math.Rounding.Ceil);
+            if (usedAfter > BUCKET_FULL) usedAfter = BUCKET_FULL;
+        }
     }
 
     function available() public view returns (uint256) {
@@ -198,9 +277,10 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         // Reserve addresses are outside the denominator, so they do not sell back.
         if (isReserve[msg.sender]) revert NotAHolder();
 
-        uint256 currentFloor = floor();
+        (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter) =
+            _split(_tokenAmount);
 
-        uint256 usdcAmount = Math.mulDiv(_tokenAmount, currentFloor, 1e18);
+        uint256 usdcAmount = atFloor + atDiscount;
         if (usdcAmount == 0) revert AmountTooSmall();
         if (usdcAmount < _minUsdcOut) revert BelowMinimum(usdcAmount, _minUsdcOut);
 
@@ -208,6 +288,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         if (usdcAmount > free) revert NotEnoughUsdc(usdcAmount, free);
 
         backing -= usdcAmount;
+        bucketUsed = usedAfter;
+        bucketUpdatedAt = block.timestamp;
         totalBoughtTokens += _tokenAmount;
         totalPaidUsdc += usdcAmount;
 
