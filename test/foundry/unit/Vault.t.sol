@@ -41,7 +41,7 @@ contract VaultTest is Setup {
             managerRegistry.setPoolStatus(address(reserve), true);
 
             Vault impl = new Vault();
-            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry)));
+            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry), address(fundraise)));
             vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
 
             vault.setReserveStatus(address(reserve), true);
@@ -700,6 +700,115 @@ contract VaultTest is Setup {
         assertEq(_sell(recovery, 100e18), 2e6);
     }
 
+    // ── Selling for an investment ──
+
+    function _sellFor(address _holder, uint256 _amount) internal returns (uint256 paid) {
+        vm.prank(_holder);
+        lnds.approve(address(vault), _amount);
+        vm.prank(address(fundraise));
+        paid = vault.sellFor(_holder, _amount, 0);
+    }
+
+    function test_sellForPaysFundraiseAtTheFloor() public {
+        uint256 before = usdc.balanceOf(address(fundraise));
+
+        vm.prank(holder);
+        lnds.approve(address(vault), 100e18);
+        vm.expectEmit(true, true, false, true, address(vault));
+        emit Vault.Bought(holder, 100e18, 2.1e6, FLOOR);
+        vm.prank(address(fundraise));
+        uint256 paid = vault.sellFor(holder, 100e18, 0);
+
+        assertEq(paid, 2.1e6);
+        assertEq(usdc.balanceOf(address(fundraise)) - before, 2.1e6);
+        assertEq(usdc.balanceOf(holder), 0);
+        assertEq(lnds.balanceOf(address(reserve)), SHELVED + 100e18);
+        assertEq(vault.floor(), FLOOR);
+        _assertBooksBalance();
+    }
+
+    function test_sellForLeavesTheBucketAlone() public {
+        uint256 roomBefore = vault.bucketAvailable();
+
+        _sellFor(holder, 100e18);
+
+        // The capacity is measured on the denominator, which the sale shrank.
+        assertEq(vault.bucketUsed(), 0);
+        assertLt(vault.bucketAvailable(), roomBefore);
+    }
+
+    function test_sellForPaysTheFloorPastAnEmptyBucket() public {
+        // 20% of 2 000 tokens.
+        _sell(holder, 400e18);
+        assertEq(vault.bucketAvailable(), 0);
+
+        assertEq(_sellFor(holder2, 100e18), 2.1e6);
+    }
+
+    function test_sellForNeverQueues() public {
+        _queueOne();
+        assertEq(vault.available(), 0);
+
+        vm.prank(holder2);
+        lnds.approve(address(vault), 100e18);
+        // The discounted part of that sale raised the floor.
+        uint256 price = vault.floor() * 100;
+        vm.prank(address(fundraise));
+        vm.expectRevert(abi.encodeWithSelector(Vault.NotEnoughUsdc.selector, price, 0));
+        vault.sellFor(holder2, 100e18, 0);
+
+        assertEq(vault.queueLength(), 1);
+    }
+
+    function test_onlyFundraiseCallsSellFor() public {
+        vm.prank(holder);
+        lnds.approve(address(vault), 100e18);
+
+        vm.prank(holder);
+        vm.expectRevert(Vault.NotFundraise.selector);
+        vault.sellFor(holder, 100e18, 0);
+
+        vm.prank(attacker);
+        vm.expectRevert(Vault.NotFundraise.selector);
+        vault.sellFor(holder, 100e18, 0);
+    }
+
+    function test_sellForRefusesAWalletInSomeoneElsesHands() public {
+        vm.prank(holder);
+        lnds.approve(address(vault), 100e18);
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(holder, makeAddr("recovery"));
+
+        vm.prank(address(fundraise));
+        vm.expectRevert(Vault.AccountCompromised.selector);
+        vault.sellFor(holder, 100e18, 0);
+
+        vm.prank(holder2);
+        managerRegistry.freeze(holder2);
+        vm.prank(address(fundraise));
+        vm.expectRevert(Vault.AccountFrozen.selector);
+        vault.sellFor(holder2, 100e18, 0);
+    }
+
+    function test_sellForHonoursTheMinimum() public {
+        vm.prank(holder);
+        lnds.approve(address(vault), 100e18);
+
+        vm.prank(address(fundraise));
+        vm.expectRevert(abi.encodeWithSelector(Vault.BelowMinimum.selector, 2.1e6, 2.2e6));
+        vault.sellFor(holder, 100e18, 2.2e6);
+    }
+
+    function test_fundraiseIsFixedAtDeployment() public {
+        assertEq(vault.fundraise(), address(fundraise));
+
+        Vault impl = new Vault();
+        vm.expectRevert(Vault.ZeroAddress.selector);
+        new ERC1967Proxy(
+            address(impl), abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry), address(0)))
+        );
+    }
+
     // ── Placement ──
 
     function test_placementIsLoggedAtCost() public {
@@ -741,7 +850,7 @@ contract VaultTest is Setup {
         vm.startPrank(owner);
         Vault impl = new Vault();
         Vault fresh = Vault(
-            address(new ERC1967Proxy(address(impl), abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry)))))
+            address(new ERC1967Proxy(address(impl), abi.encodeCall(Vault.initialize, (address(lnds), address(usdc), address(managerRegistry), address(fundraise)))))
         );
         usdc.mint(owner, 10e6);
         usdc.approve(address(fresh), 10e6);

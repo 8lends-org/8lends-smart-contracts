@@ -137,6 +137,11 @@
   },
   {
     "inputs": [],
+    "name": "NotFundraise",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "NotInitializing",
     "type": "error"
   },
@@ -781,6 +786,19 @@
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "fundraise",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "address",
@@ -795,6 +813,11 @@
       {
         "internalType": "address",
         "name": "_managerRegistry",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "_fundraise",
         "type": "address"
       }
     ],
@@ -1026,6 +1049,35 @@
     ],
     "name": "sell",
     "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "_holder",
+        "type": "address"
+      },
+      {
+        "internalType": "uint256",
+        "name": "_tokenAmount",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "_minUsdcOut",
+        "type": "uint256"
+      }
+    ],
+    "name": "sellFor",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "usdcAmount",
+        "type": "uint256"
+      }
+    ],
     "stateMutability": "nonpayable",
     "type": "function"
   },

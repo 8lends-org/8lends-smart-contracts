@@ -102,6 +102,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @notice Everything the queue has ever been paid.
     uint256 public queuePaid;
 
+    address public fundraise;
+
     event Bought(address indexed seller, uint256 tokenAmount, uint256 usdcAmount, uint256 floor);
     event Contributed(address indexed from, uint256 amount);
     event FundsPlaced(address indexed custodian, uint256 amount, uint256 placedCost);
@@ -125,6 +127,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     error ZeroAmount();
     error AmountTooSmall();
     error NotAHolder();
+    error NotFundraise();
     error AccountFrozen();
     error AccountCompromised();
     error NotAReserve();
@@ -144,8 +147,14 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         _disableInitializers();
     }
 
-    function initialize(address _token, address _usdc, address _managerRegistry) external initializer {
-        if (_token == address(0) || _usdc == address(0) || _managerRegistry == address(0)) revert ZeroAddress();
+    function initialize(address _token, address _usdc, address _managerRegistry, address _fundraise)
+        external
+        initializer
+    {
+        if (
+            _token == address(0) || _usdc == address(0) || _managerRegistry == address(0)
+                || _fundraise == address(0)
+        ) revert ZeroAddress();
 
         __Ownable_init(msg.sender);
         __ReentrancyGuard_init();
@@ -154,6 +163,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         token = IERC20(_token);
         usdc = IERC20(_usdc);
         managerRegistry = IManagerRegistry(_managerRegistry);
+        fundraise = _fundraise;
         bucketUpdatedAt = block.timestamp;
     }
 
@@ -293,11 +303,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
      */
     function sell(uint256 _tokenAmount, uint256 _minUsdcOut) external nonReentrant {
         if (_tokenAmount == 0) revert ZeroAmount();
-        // Reserve addresses are outside the denominator, so they do not sell back.
-        if (isReserve[msg.sender]) revert NotAHolder();
-        // A frozen wallet, or one support has replaced, is taken to be in someone else's hands.
-        if (managerRegistry.isFrozen(msg.sender)) revert AccountFrozen();
-        if (managerRegistry.isCompromised(msg.sender)) revert AccountCompromised();
+        _checkSeller(msg.sender);
 
         (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter) =
             _split(_tokenAmount);
@@ -323,6 +329,48 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         if (paidNow != 0) usdc.safeTransfer(msg.sender, paidNow);
 
         emit Bought(msg.sender, _tokenAmount, paidNow, currentFloor);
+    }
+
+    /**
+     * @notice A buyback paid to `fundraise`, for a holder investing with tokens. Always at the
+     *         floor and outside the bucket: the money stays on the platform. Paid in full or not at
+     *         all, never queued.
+     * @dev The holder's `approve` is to this contract; only `fundraise` may spend it, and it passes
+     *      its own caller as `_holder`.
+     */
+    function sellFor(address _holder, uint256 _tokenAmount, uint256 _minUsdcOut)
+        external
+        nonReentrant
+        returns (uint256 usdcAmount)
+    {
+        if (msg.sender != fundraise) revert NotFundraise();
+        if (_tokenAmount == 0) revert ZeroAmount();
+        _checkSeller(_holder);
+
+        uint256 currentFloor = floor();
+        usdcAmount = Math.mulDiv(_tokenAmount, currentFloor, 10 ** TOKEN_DECIMALS);
+        if (usdcAmount == 0) revert AmountTooSmall();
+        if (usdcAmount < _minUsdcOut) revert BelowMinimum(usdcAmount, _minUsdcOut);
+
+        uint256 free = available();
+        if (usdcAmount > free) revert NotEnoughUsdc(usdcAmount, free);
+
+        backing -= usdcAmount;
+        totalBoughtTokens += _tokenAmount;
+        totalPaidUsdc += usdcAmount;
+
+        token.safeTransferFrom(_holder, reserve, _tokenAmount);
+        usdc.safeTransfer(fundraise, usdcAmount);
+
+        emit Bought(_holder, _tokenAmount, usdcAmount, currentFloor);
+    }
+
+    function _checkSeller(address _holder) private view {
+        // Reserve addresses are outside the denominator, so they do not sell back.
+        if (isReserve[_holder]) revert NotAHolder();
+        // A frozen wallet, or one support has replaced, is taken to be in someone else's hands.
+        if (managerRegistry.isFrozen(_holder)) revert AccountFrozen();
+        if (managerRegistry.isCompromised(_holder)) revert AccountCompromised();
     }
 
     // ── Queue ──

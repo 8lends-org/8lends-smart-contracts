@@ -76,7 +76,7 @@ contract SellerTest is Setup {
 
         {
             Vault impl = new Vault();
-            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc3009), address(managerRegistry)));
+            bytes memory initData = abi.encodeCall(Vault.initialize, (address(lnds), address(usdc3009), address(managerRegistry), address(fundraise)));
             vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
         }
         vault.setReserveStatus(address(reserve), true);

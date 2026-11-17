@@ -21,7 +21,7 @@ contract FundraiseVaultContributionTest is Setup {
 
         vm.startPrank(owner);
         Vault impl = new Vault();
-        bytes memory initData = abi.encodeCall(Vault.initialize, (address(token), address(usdc), address(managerRegistry)));
+        bytes memory initData = abi.encodeCall(Vault.initialize, (address(token), address(usdc), address(managerRegistry), address(fundraise)));
         vault = Vault(address(new ERC1967Proxy(address(impl), initData)));
         vm.stopPrank();
 
