@@ -151,6 +151,8 @@ Four are not upgradeable, each for its own reason:
 
 `TreasuryLending` is `contract TreasuryLending is Treasury {}` — an empty subclass, deployed
 separately so lending fees sit in their own contract with their own owner.
+`TreasurySales` is the same kind of subclass for the markup from token sales: `Seller` sends
+what it does not leave in the vault there, so it is kept apart from the platform fees.
 
 ## Interfaces
 

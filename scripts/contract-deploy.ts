@@ -67,6 +67,13 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "TreasuryLending",
     configKeyImpl: "TreasuryLending_impl",
   },
+  TreasurySales: {
+    useProxy: true,
+    initializer: "initialize",
+    getProxyArgs: () => [],
+    configKey: "TreasurySales",
+    configKeyImpl: "TreasurySales_impl",
+  },
   Lending8: {
     useProxy: true,
     initializer: "initialize",

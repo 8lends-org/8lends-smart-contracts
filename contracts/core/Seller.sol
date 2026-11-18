@@ -58,6 +58,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     /// @notice Where the inventory is pulled from, by allowance. Nothing is held here.
     address public reserve;
 
+    /// @notice Receives the markup the vault does not keep. Meant to be `TreasurySales`, so this
+    ///         money is not mixed with the platform fees.
     address public treasury;
 
     address public trustedSigner;
