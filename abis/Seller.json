@@ -101,6 +101,11 @@
   },
   {
     "inputs": [],
+    "name": "NoFloor",
+    "type": "error"
+  },
+  {
+    "inputs": [],
     "name": "NotCompromised",
     "type": "error"
   },
@@ -137,22 +142,6 @@
     "type": "error"
   },
   {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "price",
-        "type": "uint256"
-      },
-      {
-        "internalType": "uint256",
-        "name": "cap",
-        "type": "uint256"
-      }
-    ],
-    "name": "PriceAboveCap",
-    "type": "error"
-  },
-  {
     "inputs": [],
     "name": "ReentrancyGuardReentrantCall",
     "type": "error"
@@ -176,6 +165,22 @@
   {
     "inputs": [],
     "name": "SignatureExpired",
+    "type": "error"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "tokenAmount",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "minTokenAmount",
+        "type": "uint256"
+      }
+    ],
+    "name": "TooFewTokens",
     "type": "error"
   },
   {
@@ -488,12 +493,12 @@
       },
       {
         "internalType": "uint256",
-        "name": "_tokenAmount",
+        "name": "_usdcAmount",
         "type": "uint256"
       },
       {
         "internalType": "uint256",
-        "name": "_maxUsdcCost",
+        "name": "_minTokenAmount",
         "type": "uint256"
       },
       {
@@ -701,7 +706,7 @@
     "inputs": [
       {
         "internalType": "uint256",
-        "name": "_tokenAmount",
+        "name": "_usdcAmount",
         "type": "uint256"
       }
     ],

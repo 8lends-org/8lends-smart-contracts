@@ -138,45 +138,54 @@ contract SellerTest is Setup {
     /// @dev A purchase assembled by hand, for the tests that need one of its pieces to be wrong.
     function _submit(
         address _for,
-        uint256 _amount,
-        uint256 _maxCost,
+        uint256 _usdc,
+        uint256 _minTokens,
         bytes memory _sig,
         bytes32 _authNonce,
         uint256 _deadline
     ) internal {
         seller.buy(
-            _for, _amount, _maxCost, _deadline, _sig, 0, _deadline, _authNonce, _auth(_maxCost, _authNonce, _deadline)
+            _for, _usdc, _minTokens, _deadline, _sig, 0, _deadline, _authNonce, _auth(_usdc, _authNonce, _deadline)
         );
     }
 
-    function _sign(address _buyer, uint256 _amount, uint256 _maxCost, bytes32 _authNonce, uint256 _deadline)
+    function _sign(address _buyer, uint256 _usdc, uint256 _minTokens, bytes32 _authNonce, uint256 _deadline)
         internal
         view
         returns (bytes memory)
     {
         bytes32 structHash =
-            keccak256(abi.encode(SELLER_BUY_TYPEHASH, _buyer, _amount, _maxCost, _authNonce, _deadline));
+            keccak256(abi.encode(SELLER_BUY_TYPEHASH, _buyer, _usdc, _minTokens, _authNonce, _deadline));
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(backendPk, _eip712(address(seller), structHash));
         return abi.encodePacked(r, s, v);
     }
 
     /// @dev Pressed by nobody in particular — the caller is not the buyer anywhere in this suite
     ///      except where the test is about who may submit.
-    function _buy(uint256 _amount, uint256 _maxCost) internal {
+    function _buy(uint256 _usdc, uint256 _minTokens) internal {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
 
         seller.buy(
             buyer,
-            _amount,
-            _maxCost,
+            _usdc,
+            _minTokens,
             deadline,
-            _sign(buyer, _amount, _maxCost, authNonce, deadline),
+            _sign(buyer, _usdc, _minTokens, authNonce, deadline),
             0,
             deadline,
             authNonce,
-            _auth(_maxCost, authNonce, deadline)
+            _auth(_usdc, authNonce, deadline)
         );
+    }
+
+    /// @dev What exactly `_tokens` cost now; exact for whole tokens.
+    function _costOf(uint256 _tokens) internal view returns (uint256) {
+        return seller.unitPrice() * _tokens / 1e18;
+    }
+
+    function _buyTokens(uint256 _tokens) internal {
+        _buy(_costOf(_tokens), _tokens);
     }
 
     // ── Price ──
@@ -184,11 +193,11 @@ contract SellerTest is Setup {
     function test_priceIsTheMultiplierOverTheFloor() public view {
         assertEq(vault.floor(), FLOOR);
         assertEq(seller.unitPrice(), 25_200, "1.2x the $0.021 floor");
-        assertEq(seller.quote(1_000e18), 25.2e6);
+        assertEq(seller.quote(25.2e6), 1_000e18);
     }
 
     function test_theMoneySplitsFloorWeightFirst() public {
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
 
         assertEq(lnds.balanceOf(buyer), 1_000e18);
         // $21 of floor weight, then half of the $4.20 markup.
@@ -197,18 +206,32 @@ contract SellerTest is Setup {
         assertEq(seller.totalSoldUsdc(), 25.2e6);
     }
 
-    function test_theChangeGoesBackAndNothingStaysHere() public {
+    function test_theWholePaymentIsSpentAndNothingStaysHere() public {
         uint256 before = usdc3009.balanceOf(buyer);
-        // The authorisation moves the whole cap; the sale cost $25.20 of it.
-        _buy(1_000e18, 30e6);
+        // A cent past 1 000 tokens buys a sliver more, rounded down.
+        _buy(25.21e6, 0);
 
-        assertEq(usdc3009.balanceOf(buyer), before - 25.2e6, "only the price left the wallet");
-        assertEq(usdc3009.balanceOf(address(seller)), 0, "and the seller kept none of it");
+        assertEq(usdc3009.balanceOf(buyer), before - 25.21e6);
+        assertEq(lnds.balanceOf(buyer), uint256(25.21e6) * 1e18 / 25_200);
+        assertEq(usdc3009.balanceOf(address(seller)), 0, "the seller keeps none of it");
+        assertEq(
+            usdc3009.balanceOf(address(vault)) - BACKING + usdc3009.balanceOf(sellerTreasury), 25.21e6
+        );
+    }
+
+    function test_withoutAFloorNothingIsSold() public {
+        _deployStack(SHELVED, IN_WALLETS, 0);
+
+        uint256 deadline = _now() + 1 hours;
+        bytes32 authNonce = _nextAuthNonce();
+
+        vm.expectRevert(Seller.NoFloor.selector);
+        _submit(buyer, 25.2e6, 0, _sign(buyer, 25.2e6, 0, authNonce, deadline), authNonce, deadline);
     }
 
     function test_theFloorWeightArrivesInTheSameTransaction() public {
         uint256 floorBefore = vault.floor();
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
 
         assertEq(vault.denominator(), IN_WALLETS + 1_000e18);
         assertGt(vault.floor(), floorBefore);
@@ -223,7 +246,7 @@ contract SellerTest is Setup {
             seller.setVaultMarkupShare(shares[i]);
 
             uint256 floorBefore = vault.floor();
-            _buy(1_000e18, 25.2e6);
+            _buy(25.2e6, 1_000e18);
             assertGe(vault.floor(), floorBefore, "no share of the markup can lower the floor");
         }
     }
@@ -235,30 +258,49 @@ contract SellerTest is Setup {
         vm.stopPrank();
 
         uint256 floorBefore = vault.floor();
-        _buy(1_000e18, 21e6);
+        _buy(21e6, 1_000e18);
 
         assertEq(usdc3009.balanceOf(sellerTreasury), 0, "with no markup there is nothing to split");
         assertGe(vault.floor(), floorBefore);
     }
 
-    function test_aPriceAboveTheSignedCapReverts() public {
+    function test_fewerTokensThanSignedReverts() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
 
-        vm.expectRevert(abi.encodeWithSelector(Seller.PriceAboveCap.selector, 25.2e6, 25e6));
-        _submit(buyer, 1_000e18, 25e6, _sign(buyer, 1_000e18, 25e6, authNonce, deadline), authNonce, deadline);
+        vm.expectRevert(abi.encodeWithSelector(Seller.TooFewTokens.selector, 1_000e18, 1_001e18));
+        _submit(buyer, 25.2e6, 1_001e18, _sign(buyer, 25.2e6, 1_001e18, authNonce, deadline), authNonce, deadline);
     }
 
     function test_aMultiplierRaisedAfterSigningCannotRepriceTheSale() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        bytes memory sig = _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline);
+        bytes memory sig = _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline);
 
         vm.prank(owner);
         seller.setPriceMultiplier(2_000_000);
 
-        vm.expectRevert(abi.encodeWithSelector(Seller.PriceAboveCap.selector, 42e6, 25.2e6));
-        _submit(buyer, 1_000e18, 25.2e6, sig, authNonce, deadline);
+        // $25.20 at $0.042 a token.
+        vm.expectRevert(abi.encodeWithSelector(Seller.TooFewTokens.selector, 600e18, 1_000e18));
+        _submit(buyer, 25.2e6, 1_000e18, sig, authNonce, deadline);
+    }
+
+    function testFuzz_theFloorNeverFalls(uint256 _usdc, uint256 _multiplier, uint256 _share) public {
+        // Up to what the shelf covers at the lowest price, so nothing hits the mint cap.
+        _usdc = bound(_usdc, 1, 40_000e6);
+        _multiplier = bound(_multiplier, 1_000_000, 3_000_000);
+        _share = bound(_share, 0, 1_000_000);
+
+        vm.startPrank(owner);
+        seller.setPriceMultiplier(_multiplier);
+        seller.setVaultMarkupShare(_share);
+        vm.stopPrank();
+
+        uint256 floorBefore = vault.floor();
+        _buy(_usdc, 0);
+
+        assertGe(vault.floor(), floorBefore);
+        assertEq(usdc3009.balanceOf(address(seller)), 0);
     }
 
     // ── Parameters ──
@@ -312,7 +354,7 @@ contract SellerTest is Setup {
     function test_theBuyerIsPaidWhileBuyingIsDisabled() public {
         assertFalse(lnds.buyingEnabled());
 
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
 
         assertEq(lnds.balanceOf(buyer), 1_000e18);
         assertFalse(managerRegistry.isPool(buyer), "the mark is put back as it was found");
@@ -322,13 +364,13 @@ contract SellerTest is Setup {
         vm.prank(owner);
         managerRegistry.setPoolStatus(buyer, true);
 
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
 
         assertTrue(managerRegistry.isPool(buyer));
     }
 
     function test_theSellerHoldsNoInventory() public {
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
 
         assertEq(lnds.balanceOf(address(seller)), 0, "tokens are pulled from the reserve, not kept");
         assertEq(lnds.balanceOf(address(reserve)), SHELVED - 1_000e18);
@@ -342,7 +384,7 @@ contract SellerTest is Setup {
         bytes32 authNonce = _nextAuthNonce();
 
         vm.expectRevert();
-        _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
     }
 
     // ── Signatures ──
@@ -354,30 +396,30 @@ contract SellerTest is Setup {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(backendPk, _eip712(address(seller), structHash));
 
         vm.expectRevert(Seller.NotTrustedSigner.selector);
-        _submit(buyer, 1_000e18, 25.2e6, abi.encodePacked(r, s, v), _nextAuthNonce(), deadline);
+        _submit(buyer, 25.2e6, 1_000e18, abi.encodePacked(r, s, v), _nextAuthNonce(), deadline);
     }
 
     function test_aSignatureBoundToAnotherContractDoesNotPassHere() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
         bytes32 structHash = keccak256(
-            abi.encode(SELLER_BUY_TYPEHASH, buyer, uint256(1_000e18), uint256(25.2e6), authNonce, deadline)
+            abi.encode(SELLER_BUY_TYPEHASH, buyer, uint256(25.2e6), uint256(1_000e18), authNonce, deadline)
         );
         // Right message, wrong verifyingContract.
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(backendPk, _eip712(address(fundraise), structHash));
 
         vm.expectRevert(Seller.NotTrustedSigner.selector);
-        _submit(buyer, 1_000e18, 25.2e6, abi.encodePacked(r, s, v), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, abi.encodePacked(r, s, v), authNonce, deadline);
     }
 
     function test_aPurchaseCannotBeRedirectedToSomeoneElse() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        bytes memory sig = _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline);
+        bytes memory sig = _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline);
 
         vm.prank(attacker);
         vm.expectRevert(Seller.NotTrustedSigner.selector);
-        _submit(attacker, 1_000e18, 25.2e6, sig, authNonce, deadline);
+        _submit(attacker, 25.2e6, 1_000e18, sig, authNonce, deadline);
     }
 
     function test_aStrangerMaySubmitAndTheBuyerStillGetsEverything() public {
@@ -385,27 +427,27 @@ contract SellerTest is Setup {
         bytes32 authNonce = _nextAuthNonce();
 
         vm.prank(attacker);
-        _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
 
         assertEq(lnds.balanceOf(buyer), 1_000e18, "the tokens go to the buyer, not the sender");
         assertEq(lnds.balanceOf(attacker), 0);
-        assertEq(usdc3009.balanceOf(attacker), 0, "and so does the change");
+        assertEq(usdc3009.balanceOf(attacker), 0);
     }
 
     function test_anAuthorisationIsSpentOnce() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        // A cap with room in it, so the second attempt is stopped by the replay and not by the
-        // floor the first one raised.
-        bytes memory sig = _sign(buyer, 1_000e18, 40e6, authNonce, deadline);
+        // A minimum with room under it, so the second attempt is stopped by the replay and not by
+        // the floor the first one raised.
+        bytes memory sig = _sign(buyer, 25.2e6, 900e18, authNonce, deadline);
 
-        _submit(buyer, 1_000e18, 40e6, sig, authNonce, deadline);
+        _submit(buyer, 25.2e6, 900e18, sig, authNonce, deadline);
 
         // The backend signature is still in date; what kills the replay is USDC, which has
         // already spent the nonce that signature is bound to.
         assertTrue(usdc3009.authorizationState(buyer, authNonce));
         vm.expectRevert("FiatTokenV2: authorization is used or canceled");
-        _submit(buyer, 1_000e18, 40e6, sig, authNonce, deadline);
+        _submit(buyer, 25.2e6, 900e18, sig, authNonce, deadline);
     }
 
     function test_revokingTheSignerStopsEveryPurchase() public {
@@ -416,10 +458,10 @@ contract SellerTest is Setup {
 
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        bytes memory sig = _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline);
+        bytes memory sig = _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline);
 
         vm.expectRevert(Seller.NotTrustedSigner.selector);
-        _submit(buyer, 1_000e18, 25.2e6, sig, authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, sig, authNonce, deadline);
     }
 
     function test_aNewSignerReplacesTheOldOne() public {
@@ -433,15 +475,15 @@ contract SellerTest is Setup {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
 
-        bytes memory stale = _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline);
+        bytes memory stale = _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline);
         vm.expectRevert(Seller.NotTrustedSigner.selector);
-        _submit(buyer, 1_000e18, 25.2e6, stale, authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, stale, authNonce, deadline);
 
         bytes32 structHash = keccak256(
-            abi.encode(SELLER_BUY_TYPEHASH, buyer, uint256(1_000e18), uint256(25.2e6), authNonce, deadline)
+            abi.encode(SELLER_BUY_TYPEHASH, buyer, uint256(25.2e6), uint256(1_000e18), authNonce, deadline)
         );
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(nextPk, _eip712(address(seller), structHash));
-        _submit(buyer, 1_000e18, 25.2e6, abi.encodePacked(r, s, v), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, abi.encodePacked(r, s, v), authNonce, deadline);
 
         assertEq(lnds.balanceOf(buyer), 1_000e18);
     }
@@ -449,19 +491,19 @@ contract SellerTest is Setup {
     function test_anExpiredSignatureIsDead() public {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        bytes memory sig = _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline);
+        bytes memory sig = _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline);
 
         vm.warp(deadline + 1);
 
         vm.expectRevert(Seller.SignatureExpired.selector);
-        _submit(buyer, 1_000e18, 25.2e6, sig, authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, sig, authNonce, deadline);
     }
 
     function test_theSaleIsLoggedWithItsSplitAndFloor() public {
         vm.expectEmit(true, false, false, true, address(seller));
         emit Seller.Sold(buyer, 1_000e18, 25.2e6, 23.1e6, 2.1e6, FLOOR);
 
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
     }
 
     function test_aFrozenBuyerIsRefused() public {
@@ -474,7 +516,7 @@ contract SellerTest is Setup {
         bytes32 authNonce = _nextAuthNonce();
 
         vm.expectRevert(Seller.AccountFrozen.selector);
-        _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
     }
 
     function test_aReplacedBuyerIsRefused() public {
@@ -485,7 +527,7 @@ contract SellerTest is Setup {
         bytes32 authNonce = _nextAuthNonce();
 
         vm.expectRevert(Seller.AccountCompromised.selector);
-        _submit(buyer, 1_000e18, 25.2e6, _sign(buyer, 1_000e18, 25.2e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
     }
 
     // ── Migration ──
@@ -501,7 +543,7 @@ contract SellerTest is Setup {
     }
 
     function test_migrationMovesTheTokensToTheReplacementWhoeverCalls() public {
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
         address recovery = makeAddr("recovery");
         _replace(buyer, recovery);
         _approveMigration(buyer, type(uint256).max);
@@ -520,7 +562,7 @@ contract SellerTest is Setup {
     }
 
     function test_migrationTakesNoMoreThanWasApproved() public {
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
         address recovery = makeAddr("recovery");
         _replace(buyer, recovery);
         _approveMigration(buyer, 300e18);
@@ -534,7 +576,7 @@ contract SellerTest is Setup {
     }
 
     function test_aWalletNobodyReplacedCannotBeMigrated() public {
-        _buy(1_000e18, 25.2e6);
+        _buy(25.2e6, 1_000e18);
         _approveMigration(buyer, type(uint256).max);
 
         vm.expectRevert(Seller.NotCompromised.selector);
@@ -572,7 +614,7 @@ contract SellerTest is Setup {
         _deployStack(400e18, 10_000e18, BACKING);
 
         uint256 supplyBefore = lnds.totalSupply();
-        _buy(1_000e18, 100e6);
+        _buyTokens(1_000e18);
 
         assertEq(lnds.totalSupply(), supplyBefore + 600e18, "only what the shelf could not cover");
         assertEq(lnds.balanceOf(address(reserve)), 0);
@@ -584,7 +626,7 @@ contract SellerTest is Setup {
         _deployStack(0, 10_000e18, BACKING);
 
         uint256 floorBefore = vault.floor();
-        _buy(500e18, 100e6);
+        _buyTokens(500e18);
 
         assertGe(vault.floor(), floorBefore, "the denominator grew and so did the backing");
     }
@@ -597,31 +639,37 @@ contract SellerTest is Setup {
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
 
+        uint256 cost = _costOf(150e18);
+        bytes memory sig = _sign(buyer, cost, 150e18, authNonce, deadline);
+
         vm.expectRevert(abi.encodeWithSelector(Seller.AnnualMintCapReached.selector, 150e18, 100e18));
-        _submit(buyer, 150e18, 100e6, _sign(buyer, 150e18, 100e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, cost, 150e18, sig, authNonce, deadline);
     }
 
     function test_theCapIsNotWalkedAroundInSteps() public {
         _deployStack(0, 1_000e18, 42e6);
 
-        _buy(60e18, 100e6);
+        _buyTokens(60e18);
         assertEq(seller.mintAllowance(), 40e18, "and the cap did not grow with the supply it minted");
 
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
 
+        uint256 cost = _costOf(60e18);
+        bytes memory sig = _sign(buyer, cost, 60e18, authNonce, deadline);
+
         vm.expectRevert(abi.encodeWithSelector(Seller.AnnualMintCapReached.selector, 60e18, 40e18));
-        _submit(buyer, 60e18, 100e6, _sign(buyer, 60e18, 100e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, cost, 60e18, sig, authNonce, deadline);
     }
 
     function test_theCapRollsOverWithTheYear() public {
         _deployStack(0, 1_000e18, 42e6);
-        _buy(60e18, 100e6);
+        _buyTokens(60e18);
 
         vm.warp(_now() + 366 days);
 
         assertEq(seller.mintAllowance(), lnds.totalSupply() / 10);
-        _buy(60e18, 100e6);
+        _buyTokens(60e18);
         assertEq(seller.totalMinted(), 120e18);
     }
 
@@ -630,7 +678,7 @@ contract SellerTest is Setup {
         uint256 opened = seller.mintYearStart();
 
         vm.warp(opened + 3 * 365 days + 100 days);
-        _buy(60e18, 100e6);
+        _buyTokens(60e18);
         assertEq(seller.mintYearStart(), opened + 3 * 365 days, "on the grid, not at the mint");
 
         // One fresh cap for the year it landed in, not one per year that went by.
@@ -638,7 +686,10 @@ contract SellerTest is Setup {
 
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
+        uint256 cost = _costOf(60e18);
+        bytes memory sig = _sign(buyer, cost, 60e18, authNonce, deadline);
+
         vm.expectRevert(abi.encodeWithSelector(Seller.AnnualMintCapReached.selector, 60e18, 40e18));
-        _submit(buyer, 60e18, 100e6, _sign(buyer, 60e18, 100e6, authNonce, deadline), authNonce, deadline);
+        _submit(buyer, cost, 60e18, sig, authNonce, deadline);
     }
 }

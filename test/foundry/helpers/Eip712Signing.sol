@@ -18,7 +18,7 @@ abstract contract Eip712Signing {
     );
     bytes32 internal constant BUY_TYPEHASH = keccak256("Buy(address buyer,uint256 saleId)");
     bytes32 internal constant SELLER_BUY_TYPEHASH = keccak256(
-        "Buy(address buyer,uint256 tokenAmount,uint256 maxUsdcCost,bytes32 authorizationNonce,uint256 deadline)"
+        "Buy(address buyer,uint256 usdcAmount,uint256 minTokenAmount,bytes32 authorizationNonce,uint256 deadline)"
     );
     bytes32 internal constant CREATE_MANDATE_TYPEHASH =
         keccak256("CreateMandate(address owner,uint16 version,bytes32 paramsHash)");

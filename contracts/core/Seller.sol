@@ -47,7 +47,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
     bytes32 private constant BUY_TYPEHASH = keccak256(
-        "Buy(address buyer,uint256 tokenAmount,uint256 maxUsdcCost,bytes32 authorizationNonce,uint256 deadline)"
+        "Buy(address buyer,uint256 usdcAmount,uint256 minTokenAmount,bytes32 authorizationNonce,uint256 deadline)"
     );
 
     IManagerRegistry public managerRegistry;
@@ -75,7 +75,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     ///      has room for.
     struct Sale {
         uint256 floorPrice;
-        uint256 cost;
+        uint256 tokenAmount;
         uint256 toVault;
         uint256 toTreasury;
     }
@@ -109,7 +109,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     error ZeroAmount();
     error SignatureExpired();
     error NotTrustedSigner();
-    error PriceAboveCap(uint256 price, uint256 cap);
+    error NoFloor();
+    error TooFewTokens(uint256 tokenAmount, uint256 minTokenAmount);
     error MultiplierBelowFloor();
     error ShareAboveMax();
     error AccountFrozen();
@@ -168,9 +169,12 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         return Math.mulDiv(vault.floor(), priceMultiplier, BASIS_POINTS);
     }
 
-    /// @notice Rounded up: the buyer pays the fraction, so the floor weight is always fully covered.
-    function quote(uint256 _tokenAmount) public view returns (uint256) {
-        return Math.mulDiv(_tokenAmount, unitPrice(), 10 ** TOKEN_DECIMALS, Math.Rounding.Ceil);
+    /// @notice Tokens `_usdcAmount` buys now. Rounded down: the fraction stays with the vault and
+    ///         the treasury, so the floor weight is always fully covered.
+    function quote(uint256 _usdcAmount) public view returns (uint256) {
+        uint256 price = unitPrice();
+        if (price == 0) revert NoFloor();
+        return Math.mulDiv(_usdcAmount, 10 ** TOKEN_DECIMALS, price);
     }
 
     // ── Buying ──
@@ -182,18 +186,18 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
      * @param _buyer Who pays and who receives. The `from` of the authorisation and the `buyer` of
      *               the backend's signature are this one value, so the two cannot name different
      *               people.
-     * @param _maxUsdcCost The most the buyer will pay — and exactly what the authorisation moves,
-     *                     because EIP-3009 authorises an amount and not a range. The floor and the
-     *                     multiplier are read at execution while both signatures were issued
-     *                     earlier, so whatever the purchase did not cost goes back in this same
-     *                     transaction.
+     * @param _usdcAmount What the buyer pays — exactly what the authorisation moves, all of it.
+     * @param _minTokenAmount The least the buyer will accept. The floor and the multiplier are read
+     *                        at execution while both signatures were issued earlier, so without
+     *                        this a purchase sent before a price change lands buys whatever the
+     *                        new price gives.
      * @param _authNonce The authorisation's nonce, which is also what makes this purchase
      *                   single-use.
      */
     function buy(
         address _buyer,
-        uint256 _tokenAmount,
-        uint256 _maxUsdcCost,
+        uint256 _usdcAmount,
+        uint256 _minTokenAmount,
         uint256 _deadline,
         bytes calldata _sig,
         uint256 _validAfter,
@@ -201,15 +205,15 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         bytes32 _authNonce,
         bytes calldata _authSig
     ) external nonReentrant {
-        _authorise(_buyer, _tokenAmount, _maxUsdcCost, _authNonce, _deadline, _sig);
+        _authorise(_buyer, _usdcAmount, _minTokenAmount, _authNonce, _deadline, _sig);
 
-        Sale memory sale = _priceSale(_tokenAmount, _maxUsdcCost);
+        Sale memory sale = _priceSale(_usdcAmount, _minTokenAmount);
 
-        totalSoldTokens += _tokenAmount;
-        totalSoldUsdc += sale.cost;
+        totalSoldTokens += sale.tokenAmount;
+        totalSoldUsdc += _usdcAmount;
 
         IERC3009(address(usdc)).receiveWithAuthorization(
-            _buyer, address(this), _maxUsdcCost, _validAfter, _validBefore, _authNonce, _authSig
+            _buyer, address(this), _usdcAmount, _validAfter, _validBefore, _authNonce, _authSig
         );
 
         // Through `contribute`, not a transfer: the vault keeps its backing on the books, and
@@ -217,45 +221,41 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         usdc.approve(address(vault), sale.toVault);
         vault.contribute(sale.toVault);
         if (sale.toTreasury != 0) usdc.safeTransfer(treasury, sale.toTreasury);
-        // The authorisation moved the cap, the purchase cost the price. None of the difference
-        // stays here, so a sale that came out cheap is not a donation to the vault.
-        if (sale.cost != _maxUsdcCost) usdc.safeTransfer(_buyer, _maxUsdcCost - sale.cost);
 
-        _deliver(_buyer, _tokenAmount);
+        _deliver(_buyer, sale.tokenAmount);
 
-        emit Sold(_buyer, _tokenAmount, sale.cost, sale.toVault, sale.toTreasury, sale.floorPrice);
+        emit Sold(_buyer, sale.tokenAmount, _usdcAmount, sale.toVault, sale.toTreasury, sale.floorPrice);
     }
 
     /// @dev Split off so the sale itself keeps a short stack.
     function _authorise(
         address _buyer,
-        uint256 _tokenAmount,
-        uint256 _maxUsdcCost,
+        uint256 _usdcAmount,
+        uint256 _minTokenAmount,
         bytes32 _authNonce,
         uint256 _deadline,
         bytes calldata _sig
     ) private view {
-        if (_tokenAmount == 0) revert ZeroAmount();
+        if (_usdcAmount == 0) revert ZeroAmount();
         if (block.timestamp > _deadline) revert SignatureExpired();
         if (managerRegistry.isFrozen(_buyer)) revert AccountFrozen();
         if (managerRegistry.isCompromised(_buyer)) revert AccountCompromised();
 
         bytes32 structHash =
-            keccak256(abi.encode(BUY_TYPEHASH, _buyer, _tokenAmount, _maxUsdcCost, _authNonce, _deadline));
+            keccak256(abi.encode(BUY_TYPEHASH, _buyer, _usdcAmount, _minTokenAmount, _authNonce, _deadline));
         _verifySignature(MessageHashUtils.toTypedDataHash(_domainSeparator(), structHash), _sig);
     }
 
-    function _priceSale(uint256 _tokenAmount, uint256 _maxUsdcCost) private view returns (Sale memory sale) {
+    function _priceSale(uint256 _usdcAmount, uint256 _minTokenAmount) private view returns (Sale memory sale) {
         sale.floorPrice = vault.floor();
+        sale.tokenAmount = quote(_usdcAmount);
+        if (sale.tokenAmount < _minTokenAmount) revert TooFewTokens(sale.tokenAmount, _minTokenAmount);
 
-        // Up, both of them: the buyer covers the fractions, so the vault is never left short of
-        // the floor weight by a rounding.
-        uint256 floorPart = Math.mulDiv(_tokenAmount, sale.floorPrice, 10 ** TOKEN_DECIMALS, Math.Rounding.Ceil);
-        sale.cost = quote(_tokenAmount);
-        if (sale.cost > _maxUsdcCost) revert PriceAboveCap(sale.cost, _maxUsdcCost);
-
-        sale.toVault = floorPart + Math.mulDiv(sale.cost - floorPart, vaultMarkupShare, BASIS_POINTS);
-        sale.toTreasury = sale.cost - sale.toVault;
+        // Up, so the vault is never left short of the floor weight by a rounding. Never more than
+        // the payment: the tokens were counted at a price no lower than the floor.
+        uint256 floorPart = Math.mulDiv(sale.tokenAmount, sale.floorPrice, 10 ** TOKEN_DECIMALS, Math.Rounding.Ceil);
+        sale.toVault = floorPart + Math.mulDiv(_usdcAmount - floorPart, vaultMarkupShare, BASIS_POINTS);
+        sale.toTreasury = _usdcAmount - sale.toVault;
     }
 
     // ── Delivery and minting ──
