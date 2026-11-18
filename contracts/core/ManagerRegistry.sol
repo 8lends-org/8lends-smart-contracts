@@ -7,6 +7,9 @@ import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 
 /// @notice Contract for a managing managers of registry
 contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
+    /// @dev No version() at all means a deployment older than this field.
+    uint256 public constant version = 1;
+
     /// @notice mapping for contains manager addresses
     mapping(address => bool) public managers;
     mapping(address => bool) public pools;
@@ -16,11 +19,8 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     mapping(address => address) public investorClaimAddresses; // investor => claimAddress
     address public rewards2Address;
     address public marketAddress;
-    /// TODO: rename at the next upgrade of this contract. The slot no longer belongs to
-    ///       LimitedSeller — it is the one seat besides the reward system that may call
-    ///       `setPoolStatusForReward`, held by `Buyback` while it keeps the inventory and wanted
-    ///       by `Seller` later. Renaming moves the getter, so warn the backend first.
-    address public limitedSellerAddress;
+    /// @notice The one address that may mint 8LNDS and mark a recipient a pool for a transfer.
+    address public sellerAddress;
     mapping(address => bool) public operators;
 
     /// @notice Reverse index of a recovery chain: every address ever used as a payout target maps
@@ -43,7 +43,7 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     event InvestorClaimAddressSet(address indexed investor, address indexed claimAddress);
     event Rewards2AddressSet(address indexed rewards2Address);
     event MarketAddressSet(address indexed market);
-    event LimitedSellerAddressSet(address indexed limitedSeller);
+    event SellerAddressSet(address indexed seller);
     event ContractAddressesUpdated(address rewardSystem, address fundraise, address treasury);
     event MandateFactorySet(address mandateFactory);
     event AdminUpdated(address indexed admin, bool status);
@@ -187,11 +187,14 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         emit PoolUpdated(_pool, _status);
     }
 
-    /// @notice Set pool status for reward payouts (can be called by RewardSystem only)
+    /// @notice Set pool status for reward payouts (RewardSystem, Rewards2 and the seller)
     /// @param _pool Pool addr
     /// @param _status Pool status
     function setPoolStatusForReward(address _pool, bool _status) external {
-        require(isRewardSystem(msg.sender) || isLimitedSeller(msg.sender), "ManagerRegistry: Not a reward system or limited seller");
+        require(
+            msg.sender == rewardSystemAddress || msg.sender == rewards2Address || isSeller(msg.sender),
+            "ManagerRegistry: Not a reward system or seller"
+        );
         pools[_pool] = _status;
         emit PoolUpdated(_pool, _status);
     }
@@ -340,11 +343,13 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         return treasuryAddress == _sender;
     }
 
-    /// @notice View function for checking eligibility to call
-    /// @param _sender Reward system addr
+    /// @notice Whether `_sender` may mint through `Token.mintReward` and receive 8LNDS while buying
+    ///         is off: only the seller.
+    /// @dev The token asks under this name and is not upgradeable, so the name stays.
+    /// @param _sender Caller to check
     /// @return bool
     function isRewardSystem(address _sender) public view returns (bool) {
-        return rewardSystemAddress == _sender || rewards2Address == _sender;
+        return isSeller(_sender);
     }
 
     /// @notice View function for checking eligibility to call
@@ -362,17 +367,17 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     }
 
     /// @notice View function for checking eligibility to call
-    /// @param addr Limited seller addr
+    /// @param addr Seller addr
     /// @return bool
-    function isLimitedSeller(address addr) public view returns (bool) {
-        if (limitedSellerAddress == address(0)) return false;
-        return limitedSellerAddress == addr;
+    function isSeller(address addr) public view returns (bool) {
+        if (sellerAddress == address(0)) return false;
+        return sellerAddress == addr;
     }
 
-    /// @notice Set limited seller address
-    /// @param _limitedSeller Limited seller addr
-    function setLimitedSellerAddress(address _limitedSeller) external onlyOwner {
-        limitedSellerAddress = _limitedSeller;
-        emit LimitedSellerAddressSet(_limitedSeller);
+    /// @notice Set seller address
+    /// @param _seller Seller addr
+    function setSellerAddress(address _seller) external onlyOwner {
+        sellerAddress = _seller;
+        emit SellerAddressSet(_seller);
     }
 }

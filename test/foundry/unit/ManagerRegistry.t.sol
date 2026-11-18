@@ -57,13 +57,18 @@ contract ManagerRegistryTest is Setup {
     ///      from the mapping and from ManagerUpdated, which is how the production list was read.
     function test_isManager_doesNotIncludeTheRewardSystem() public view {
         assertFalse(managerRegistry.isManager(address(rewardSystem)));
-        assertTrue(managerRegistry.isRewardSystem(address(rewardSystem)));
     }
 
-    function test_isRewardSystem_includesRewards2() public view {
-        // Both rewardSystem and rewards2 count as rewardSystem
-        assertTrue(managerRegistry.isRewardSystem(address(rewardSystem)));
-        assertTrue(managerRegistry.isRewardSystem(address(rewards2)));
+    /// @dev The token mints for whoever this answers, so neither reward contract is in it.
+    function test_isRewardSystem_isOnlyTheLimitedSeller() public {
+        assertFalse(managerRegistry.isRewardSystem(address(rewardSystem)));
+        assertFalse(managerRegistry.isRewardSystem(address(rewards2)));
+        assertFalse(managerRegistry.isRewardSystem(address(0)), "an empty slot answers no one");
+
+        address sale = makeAddr("sale");
+        vm.prank(owner);
+        managerRegistry.setSellerAddress(sale);
+        assertTrue(managerRegistry.isRewardSystem(sale));
     }
 
     function test_isRewardSystem_randomAddress_returnsFalse() public view {
@@ -152,9 +157,23 @@ contract ManagerRegistryTest is Setup {
         managerRegistry.setPoolStatus(attacker, true);
     }
 
+    function test_setPoolStatusForReward_rewardContractsAndLimitedSeller() public {
+        address sale = makeAddr("sale");
+        vm.prank(owner);
+        managerRegistry.setSellerAddress(sale);
+
+        address[3] memory callers = [address(rewardSystem), address(rewards2), sale];
+        for (uint256 i = 0; i < callers.length; i++) {
+            address pool = makeAddr(string.concat("pool", vm.toString(i)));
+            vm.prank(callers[i]);
+            managerRegistry.setPoolStatusForReward(pool, true);
+            assertTrue(managerRegistry.isPool(pool));
+        }
+    }
+
     function test_setPoolStatusForReward_onlyRewardSystem() public {
         vm.prank(attacker);
-        vm.expectRevert("ManagerRegistry: Not a reward system or limited seller");
+        vm.expectRevert("ManagerRegistry: Not a reward system or seller");
         managerRegistry.setPoolStatusForReward(attacker, true);
     }
 

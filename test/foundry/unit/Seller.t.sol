@@ -105,9 +105,9 @@ contract SellerTest is Setup {
         }
         seller.setVaultMarkupShare(SHARE);
 
-        // The free slot is what carries both rights the sale needs: minting, and marking the
+        // The seller slot carries both rights the sale needs: minting, and marking the
         // buyer a pool for the length of the delivery.
-        managerRegistry.setRewards2Address(address(seller));
+        managerRegistry.setSellerAddress(address(seller));
 
         reserve.setRecipient(address(seller));
         reserve.setAllowance(type(uint256).max);

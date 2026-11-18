@@ -34,7 +34,7 @@ contract BuybackTest is Setup {
         // Without the mark the token refuses to move to this address at all.
         managerRegistry.setPoolStatus(address(buyback), true);
         // The slot is what lets withdraw mark its recipient.
-        managerRegistry.setLimitedSellerAddress(address(buyback));
+        managerRegistry.setSellerAddress(address(buyback));
 
         usdc.mint(address(buyback), 10_000e6);
         token.mint(holder, 1_000e18);
@@ -184,8 +184,8 @@ contract BuybackTest is Setup {
         _sell(1_000e18);
 
         vm.startPrank(owner);
-        managerRegistry.setLimitedSellerAddress(address(0));
-        vm.expectRevert("ManagerRegistry: Not a reward system or limited seller");
+        managerRegistry.setSellerAddress(address(0));
+        vm.expectRevert("ManagerRegistry: Not a reward system or seller");
         buyback.withdraw(address(token), makeAddr("vault"), 1_000e18);
 
         // USDC does not go through the token gate and is unaffected.
@@ -205,8 +205,11 @@ contract BuybackTest is Setup {
 
     /// @dev The token itself blocks it — the revert comes from there, not from Buyback.
     function test_sellingIsImpossibleUntilTheAddressIsMarkedAsPool() public {
-        vm.prank(owner);
+        // The seller slot also lets 8LNDS in, so the mark is checked without it.
+        vm.startPrank(owner);
+        managerRegistry.setSellerAddress(address(0));
         managerRegistry.setPoolStatus(address(buyback), false);
+        vm.stopPrank();
 
         vm.startPrank(holder);
         token.approve(address(buyback), 1_000e18);
