@@ -200,10 +200,80 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "Buyback",
     configKeyImpl: "Buyback_impl",
   },
+  // ── vault and seller ───────────────────────────────────────────────────────
+  //
+  // Deploy order: TreasurySales -> Vault -> SupplyReserve -> Seller. Seller is initialised with
+  // the other three, so it goes last. Wiring, ownership and the Fundraise upgrade are separate
+  // owner calls, not part of these deploys.
+
+  Vault: {
+    useProxy: true,
+    initializer: "initialize",
+    getProxyArgs: (config) => {
+      const needed = ["Token", "USDC", "ManagerRegistry", "Fundraise"];
+      const missing = needed.filter((k) => !config[k]);
+      if (missing.length > 0) throw new Error(`Missing in config: ${missing.join(", ")}`);
+      // The Fundraise proxy, not its implementation: sellFor accepts only this caller.
+      return [config.Token, config.USDC, config.ManagerRegistry, config.Fundraise];
+    },
+    configKey: "Vault",
+    configKeyImpl: "Vault_impl",
+  },
+  // Not upgradeable and the token is immutable. A wrong deploy is fixed by a new reserve and
+  // pulling the inventory into it, so check the token address before confirming.
+  SupplyReserve: {
+    useProxy: false,
+    getConstructorArgs: (config) => {
+      if (!config.Token) throw new Error("Token required in config");
+      return [config.Token];
+    },
+    configKey: "SupplyReserve",
+  },
+  // The signer and the multiplier are launch parameters to be approved, so neither has a default:
+  // a placeholder here would become the live price or the live purchase key.
+  Seller: {
+    useProxy: true,
+    initializer: "initialize",
+    getProxyArgs: (config) => {
+      const needed = ["ManagerRegistry", "Token", "USDC", "Vault", "SupplyReserve", "TreasurySales"];
+      const missing = needed.filter((k) => !config[k]);
+      if (missing.length > 0) {
+        throw new Error(`Missing in config: ${missing.join(", ")} (deploy TreasurySales, Vault, SupplyReserve first)`);
+      }
+
+      const signer = process.env.SELLER_TRUSTED_SIGNER?.trim();
+      if (!signer || !ethers.isAddress(signer)) {
+        throw new Error(`SELLER_TRUSTED_SIGNER="${signer ?? ""}" is not an address. Set the approved purchase signing key's address.`);
+      }
+
+      const multiplier = process.env.SELLER_PRICE_MULTIPLIER?.trim();
+      if (!multiplier || !/^\d+$/.test(multiplier) || BigInt(multiplier) < 1_000_000n) {
+        throw new Error(
+          `SELLER_PRICE_MULTIPLIER="${multiplier ?? ""}" must be an integer in 1e6 basis points, ` +
+            `at least 1000000 (1.1 = 1100000, 1.2 = 1200000, 1.5 = 1500000).`
+        );
+      }
+
+      console.log("Seller trusted signer:", signer);
+      console.log("Seller price multiplier:", multiplier, `(${Number(multiplier) / 1e6}x the floor)`);
+      return [
+        config.ManagerRegistry,
+        config.Token,
+        config.USDC,
+        config.Vault,
+        config.SupplyReserve,
+        config.TreasurySales,
+        signer,
+        multiplier,
+      ];
+    },
+    configKey: "Seller",
+    configKeyImpl: "Seller_impl",
+  },
   Token: {
     useProxy: false,
     getConstructorArgs: () => [],
-    configKey: "token",
+    configKey: "Token",
   },
   AdaptiveCurveIrm: {
     useProxy: false,
