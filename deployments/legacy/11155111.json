@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "purpose": "Contracts this repository deployed and has since retired. Kept for their addresses and history only: no script reads this file, and check-deployed-versions does not rebuild these records, so the source may drift from them.",
+    "fields": "Each record is moved here unchanged from deployments/<chainId>.json; see the _meta there.",
+    "retiredAt": "Per record: the date the contract went out of use.",
+    "reason": "Per record: why the contract is no longer in use."
+  },
+  "LimitedSeller": {
+    "proxy": "0x3Fb9DA832cFA5134E58E395B441648F4dFd30E14",
+    "impl": "0x0ED1f6c09011B31488F9359FE9D6a591793f60CB",
+    "buildHash": "0x3144001d89b119eb694ca23c8eda9a4287c965bd82dc33436f8f07b879405c14",
+    "matchesDeployed": true,
+    "deployedFrom": "7e9e4ae",
+    "deployedAt": "Oct-20-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Oct-29-2026",
+    "reason": "Retired together with the Base deployment, whose Uniswap 8LNDS/USDC pool has been closed."
+  }
+}

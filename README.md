@@ -29,7 +29,7 @@ variable for day-to-day work.
 ```
 contracts/
   core/         Fundraise, RewardSystem, Rewards2, ManagerRegistry,
-                Treasury, TreasuryLending, TreasurySales, LimitedSeller, market/Market
+                Treasury, TreasuryLending, TreasurySales, market/Market
   mandate/      auto-reinvest: the per-user escrow, its factory and the payout router
   bonus/        six independent programmes: five campaign payouts and Easy Start
   token/        Token (8LNDS), BTC8L
@@ -58,7 +58,6 @@ third-party ABIs and is not ours to change.
 | `ManagerRegistry` | Central access control: owner, admins, support, managers, operators, pools. Also account freeze and the chains that point a compromised address at its replacement |
 | `Treasury` / `TreasuryLending` / `TreasurySales` | Fee custody, owner-only withdrawal; the other two are empty subclasses, deployed separately for lending fees and for the markup from token sales |
 | `Market` | Secondary trading of whole investments — see `contracts/core/market/Market.md` |
-| `LimitedSeller` | Buying 8LNDS off Uniswap V2, capped per user by what they invested |
 | `Token` | 8LNDS platform token (not upgradeable) |
 | `BTC8L` | Wrapped BTC: minted against a Bitcoin transaction, burned on withdrawal |
 | `Oracle` | Price feed with source priority and deviation checks |

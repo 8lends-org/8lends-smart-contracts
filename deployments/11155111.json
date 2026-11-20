@@ -181,25 +181,6 @@
       "evmVersion": "paris"
     }
   },
-  "LimitedSeller": {
-    "proxy": "0x3Fb9DA832cFA5134E58E395B441648F4dFd30E14",
-    "impl": "0x0ED1f6c09011B31488F9359FE9D6a591793f60CB",
-    "buildHash": "0x3144001d89b119eb694ca23c8eda9a4287c965bd82dc33436f8f07b879405c14",
-    "matchesDeployed": true,
-    "deployedFrom": "7e9e4ae",
-    "deployedAt": "Oct-20-2026",
-    "build": {
-      "solc": "v0.8.23+commit.f704f362",
-      "optimizer": {
-        "enabled": true,
-        "runs": 50,
-        "details": {
-          "yul": true
-        }
-      },
-      "evmVersion": "paris"
-    }
-  },
   "MaclearBonus": {
     "proxy": "0x634f09D764ecEA5137777BcB4FbEB3B9bFB57cD2",
     "impl": "0xAFCa3E6c0813c351ae897E3318b3175B72f9f9f2",

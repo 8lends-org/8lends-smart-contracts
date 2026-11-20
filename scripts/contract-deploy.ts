@@ -144,39 +144,6 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "Market",
     configKeyImpl: "Market_impl",
   },
-  LimitedSeller: {
-    useProxy: true,
-    initializer: "initialize",
-    getProxyArgs: (config) => {
-      if (
-        !config.Fundraise ||
-        !config.ManagerRegistry ||
-        !config.uniswapV2Router ||
-        !config.USDC ||
-        !config.Token
-      ) {
-        console.log("Fundraise:", config.Fundraise);
-        console.log("ManagerRegistry:", config.ManagerRegistry);
-        console.log("uniswapV2Router:", config.uniswapV2Router);
-        console.log("USDC:", config.USDC);
-        console.log("token:", config.Token);
-        throw new Error(
-          "Fundraise, ManagerRegistry, uniswapV2Router, USDC, token required in config"
-        );
-      }
-      const percent = process.env.LIMITED_SELLER_PERCENT ?? "60000"; // 6% in 1e6 basis points
-      return [
-        config.Fundraise,
-        config.uniswapV2Router,
-        config.USDC,
-        config.Token,
-        percent,
-        config.ManagerRegistry,
-      ];
-    },
-    configKey: "LimitedSeller",
-    configKeyImpl: "LimitedSeller_impl",
-  },
   Buyback: {
     useProxy: true,
     initializer: "initialize",
