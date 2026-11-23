@@ -471,7 +471,7 @@
     "buildHash": "0x9825781d686212f62b14402cf18dadc70b8f169f53f80aac1b8214802460c0c6",
     "matchesDeployed": false,
     "deployedFrom": null,
-    "deployedAt": null,
+    "deployedAt": "Sep-26-2025",
     "build": {
       "solc": "v0.8.27+commit.40a35a09",
       "optimizer": {
