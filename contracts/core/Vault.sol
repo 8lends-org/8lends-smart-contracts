@@ -406,17 +406,22 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @dev Permissionless: the caller picks the moment and pays the gas, the money goes where the
     ///      registry says the holder is paid. The balance falls by exactly what `queuePaid` gains,
     ///      so the level does not move and one claim never reduces what anybody else can take.
+    /// @dev The freeze is read on the recipient, not the holder: on a chain the holder is the
+    ///      wallet that was taken, and its freeze must not hold money already routed elsewhere.
     function claim(uint256 _ticketId) external nonReentrant {
         uint256 amount = claimable(_ticketId);
         if (amount == 0) revert NothingToClaim();
 
         Ticket storage t = _tickets[_ticketId];
+        address to = managerRegistry.recipientOf(t.holder);
+        if (managerRegistry.isFrozen(to)) revert AccountFrozen();
+
         t.claimed += amount;
         queuePaid += amount;
         queuedLiabilities -= amount;
         totalPaidUsdc += amount;
 
-        usdc.safeTransfer(managerRegistry.recipientOf(t.holder), amount);
+        usdc.safeTransfer(to, amount);
 
         emit Claimed(t.holder, _ticketId, amount);
     }

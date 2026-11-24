@@ -142,7 +142,10 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         bytes32 _context,
         bytes calldata _auth
     ) external {
-        require(!isFrozen(_user), "ManagerRegistry: Account frozen");
+        // On where the money is sent, not on the user named: callers name the owner and pay
+        // recipientOf it, so a frozen replacement must stop the payout and a frozen head that has
+        // one must not.
+        require(!isFrozen(recipientOf(_user)), "ManagerRegistry: Account frozen");
     }
 
     /// @notice Update manager status

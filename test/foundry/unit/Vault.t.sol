@@ -502,6 +502,54 @@ contract VaultTest is Setup {
         assertEq(usdc.balanceOf(attacker), 0, "whoever calls only pays the gas");
     }
 
+    function test_aFrozenHolderIsNotPaidUntilUnfrozen() public {
+        _queueOne();
+        _sendBack(custodian, 10e6);
+
+        vm.prank(holder);
+        managerRegistry.freeze(holder);
+        vm.expectRevert(Vault.AccountFrozen.selector);
+        vault.claim(0);
+
+        address support = makeAddr("support");
+        vm.prank(owner);
+        managerRegistry.setSupportStatus(support, true);
+        vm.prank(support);
+        managerRegistry.unfreeze(holder);
+
+        uint256 before = usdc.balanceOf(holder);
+        vault.claim(0);
+        assertEq(usdc.balanceOf(holder) - before, 3.57e6);
+    }
+
+    /// @dev The case the registry produces when support freezes a wallet and later replaces it
+    ///      from another address of the chain: the frozen head stays frozen.
+    function test_aFrozenReplacedHolderIsStillPaidToItsReplacement() public {
+        _queueOne();
+        address recovery = makeAddr("recovery");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(holder, recovery);
+        vm.prank(holder);
+        managerRegistry.freeze(holder);
+        _sendBack(custodian, 10e6);
+
+        vault.claim(0);
+        assertEq(usdc.balanceOf(recovery), 3.57e6);
+    }
+
+    function test_aFrozenReplacementIsNotPaid() public {
+        _queueOne();
+        address recovery = makeAddr("recovery");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(holder, recovery);
+        vm.prank(recovery);
+        managerRegistry.freeze(recovery);
+        _sendBack(custodian, 10e6);
+
+        vm.expectRevert(Vault.AccountFrozen.selector);
+        vault.claim(0);
+    }
+
     function test_aClaimIsPaidInParts() public {
         _queueOne();
         _sendBack(custodian, 1e6);

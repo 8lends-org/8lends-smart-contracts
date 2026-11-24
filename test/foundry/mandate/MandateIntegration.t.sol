@@ -163,6 +163,29 @@ contract MandateIntegrationTest is Setup {
         e.allocate(pid, address(0));
     }
 
+    /// @dev The payout lands on the escrow, which is never frozen, but under WALLET the interest
+    ///      leaves it for the owner in the same call — so the owner's freeze has to stop the claim.
+    function test_claimForMandate_is_refused_when_the_owner_is_frozen() public {
+        (, uint256 pid) = _placedAndFunded(InterestDirection.WALLET);
+        _repayFull(pid);
+
+        address support = makeAddr("support");
+        vm.prank(owner);
+        managerRegistry.setSupportStatus(support, true);
+        vm.prank(support);
+        managerRegistry.freeze(investor);
+
+        uint256 before = usdc.balanceOf(investor);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSignature("AccountFrozen(address)", investor));
+        fundraise.claimForMandate(pid, investor, bytes32(0));
+
+        vm.prank(support);
+        managerRegistry.unfreeze(investor);
+        _collect(pid);
+        assertGt(usdc.balanceOf(investor), before, "the interest reaches the wallet once lifted");
+    }
+
     /// project must not move the base, or a mandate could fill one project ticket by ticket.
     function test_the_cap_is_taken_from_the_size_the_interface_names() public {
         uint16 limitBps = 2_500; // a quarter, so the multiplication is not the identity

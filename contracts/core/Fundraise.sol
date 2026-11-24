@@ -405,9 +405,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     function withdrawInvestment(uint256 _projectId, address _investor) external {
         address escrow = _routeOf(_investor, _projectId);
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        // On the target, not the address named: on a chain the named one is the wallet that was
-        // taken, and freezing it must not hold money that is already routed somewhere else.
-        _requireNotFrozen(target);
 
         // Clean address: nobody may call for it, the platform included. Flagged: anybody may, and
         // the money still goes where this contract decides. The operator branch is not a
@@ -627,7 +624,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     function claim(uint256 _projectId, address _investor) external {
         address escrow = _routeOf(_investor, _projectId);
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        _requireNotFrozen(target);
 
         if (
             msg.sender != _investor && !compromised
@@ -651,7 +647,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         if (escrow == address(0)) revert ProjectNotRouted(_projectId);
 
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        _requireNotFrozen(target);
         if (
             msg.sender != _investor && !compromised
                 && !IManagerRegistry(managerRegistry).isOperator(msg.sender)
@@ -850,12 +845,16 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     /// @dev Where the money goes, and whether the address was superseded — both from one read, so
     ///      they cannot disagree. The order is the rule: a route never outranks the flag.
+    /// @dev The freeze is read on the recipient, not on the target: an escrow is never frozen, and
+    ///      what lands on it can still leave for the owner's wallet. On a chain the recipient is the
+    ///      replacement, so a freeze on the wallet that was taken holds nothing already redirected.
     function _payoutTarget(address _investor, address _escrow)
         internal
         view
         returns (address target, bool compromised)
     {
         address recipient = IManagerRegistry(managerRegistry).recipientOf(_investor);
+        _requireNotFrozen(recipient);
         compromised = recipient != _investor;
         target = compromised ? recipient : (_escrow == address(0) ? _investor : _escrow);
     }

@@ -376,6 +376,24 @@ contract ManagerRegistryTest is Setup {
         managerRegistry.requirePayoutAllowed(bytes32(0), investor, address(usdc), 1, bytes32(0), "");
     }
 
+    /// @dev Callers pass the original owner and pay recipientOf it: a frozen head with a
+    ///      replacement pays out, a frozen replacement does not.
+    function test_requirePayoutAllowed_readsTheFreezeOnTheRecipient() public {
+        address recovery = makeAddr("recovery");
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(investor, recovery);
+
+        vm.prank(operator);
+        managerRegistry.freeze(investor);
+        managerRegistry.requirePayoutAllowed(bytes32(0), investor, address(usdc), 1, bytes32(0), "");
+
+        vm.prank(operator);
+        managerRegistry.freeze(recovery);
+
+        vm.expectRevert("ManagerRegistry: Account frozen");
+        managerRegistry.requirePayoutAllowed(bytes32(0), investor, address(usdc), 1, bytes32(0), "");
+    }
+
 
     /// @dev Granting is the Safe's alone — an admin may only take the role away.
     function test_setOperatorStatus_grantingIsTheOwnersAlone() public {

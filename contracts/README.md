@@ -125,7 +125,8 @@ function requirePayoutAllowed(
 ) external;
 ```
 
-`_user` is whose rules are read — the person being protected, not the caller. `_amount` is
+`_user` is whose rules are read — the person being protected, not the caller. The freeze is read
+on `recipientOf(_user)`: callers name the owner and pay where the chain points. `_amount` is
 `type(uint256).max` when the figure is only known at execution and the user could not have signed
 it. `_auth` is parsed here, never by the caller, and is empty while no factor is required. The
 function is non-view on purpose: a second factor will need to burn a nonce, and making it a view
