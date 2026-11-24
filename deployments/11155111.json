@@ -126,11 +126,11 @@
   },
   "Fundraise": {
     "proxy": "0x0De7B7E83F53cc0d0C30b9c3E7489c7daCc75718",
-    "impl": "0x4d0A01b2F2fa08Ff679c090eFe9C9dDed6347a5C",
-    "buildHash": "0xbef8a31f952f12bb37944766ee4a046a5a348f52511aaa26fd4a2347ab710b8c",
+    "impl": "0x07F5e13Ea5bAb6160EB64cA6423b8C8c33C406d7",
+    "buildHash": "0x728991798dcd64dff0eecda839e4f9d303e3aa2fb53a850b56bc921992a0494c",
     "matchesDeployed": true,
-    "deployedFrom": "9d0d709",
-    "deployedAt": "Nov-19-2026",
+    "deployedFrom": "65e26bb",
+    "deployedAt": "Nov-24-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -202,11 +202,11 @@
   },
   "ManagerRegistry": {
     "proxy": "0x4A9DAE0F1C76BbD837e31f75FC27425d9aBe1114",
-    "impl": "0x909B388D104a3aDBcC1041E5e311237D33A229E4",
-    "buildHash": "0x1a736c858c643d5344f8e285b43ae2fd15227b2ee169590e305f3cc3daea2b95",
+    "impl": "0xFc36b00C490f07bcA0ae6AcC1DBadF19f3005710",
+    "buildHash": "0x0c133030fa602c1aa856fb12ac315572e7917328eb6bef2b52b1a5ef88eb866e",
     "matchesDeployed": true,
-    "deployedFrom": "9d0d709",
-    "deployedAt": "Nov-19-2026",
+    "deployedFrom": "65e26bb",
+    "deployedAt": "Nov-24-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -543,11 +543,11 @@
   },
   "Vault": {
     "proxy": "0xE0CEB60e39d83d1Dd1DD558F1685E98Dde5f20CF",
-    "impl": "0xE98ddFCa4b89D307264d3D2e60Cb759f4d380188",
-    "buildHash": "0x1763425f22530c598613ca5c675e7b1b4c7fdbdaefee540117bfe7c4bcfbd66d",
+    "impl": "0xEcE78e0a6A29b1850BF55eA62191CB2b0eEDA72B",
+    "buildHash": "0xc9d5a8d006710d805167f6f4de0b686aa8e65af4b40f1ea65f964776c21caeb3",
     "matchesDeployed": true,
-    "deployedFrom": "9d0d709",
-    "deployedAt": "Nov-19-2026",
+    "deployedFrom": "65e26bb",
+    "deployedAt": "Nov-24-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
