@@ -581,11 +581,11 @@
   },
   "Seller": {
     "proxy": "0x7Ee1238B03151591a609008639654641fe7625e7",
-    "impl": "0x5a114Ead0955470adf4846dD8F344a350Af5681B",
-    "buildHash": "0x61a1c0c1861b3270cbf336b0e4a1eb9483cd28e20c078f456ef68f5984e0e307",
+    "impl": "0x74a2C2A0F3577970fA71a631B83bD6ADAb2daD2F",
+    "buildHash": "0xe22356a245593fb360b379692b1bd155afcbea0d536c58a79ade0e5c8ca43abc",
     "matchesDeployed": true,
-    "deployedFrom": "9d0d709",
-    "deployedAt": "Nov-19-2026",
+    "deployedFrom": "af95729",
+    "deployedAt": "Nov-25-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
