@@ -575,6 +575,19 @@ contract SellerTest is Setup {
         seller.migrate(buyer);
     }
 
+    function test_aFrozenReplacementReceivesNothing() public {
+        _buy(25.2e6, 1_000e18);
+        address recovery = makeAddr("recovery");
+        _replace(buyer, recovery);
+        _approveMigration(buyer, type(uint256).max);
+        vm.prank(recovery);
+        managerRegistry.freeze(recovery);
+
+        vm.expectRevert(Seller.AccountFrozen.selector);
+        seller.migrate(buyer);
+        assertEq(lnds.balanceOf(buyer), 1_000e18);
+    }
+
     function test_aWalletNobodyReplacedCannotBeMigrated() public {
         _buy(25.2e6, 1_000e18);
         _approveMigration(buyer, type(uint256).max);

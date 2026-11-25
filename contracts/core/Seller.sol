@@ -291,6 +291,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     function migrate(address _owner) external nonReentrant {
         if (!managerRegistry.isCompromised(_owner)) revert NotCompromised();
         address to = managerRegistry.recipientOf(_owner);
+        if (managerRegistry.isFrozen(to)) revert AccountFrozen();
 
         IERC20 lnds = IERC20(address(token));
         uint256 amount = Math.min(lnds.balanceOf(_owner), lnds.allowance(_owner, address(this)));
