@@ -205,8 +205,9 @@ contract VaultTest is Setup {
     }
 
     function test_theFloorIsReadOnEverySale() public {
+        uint256 leaves = _dayItLeaves();
         _sell(holder, 200e18);
-        vm.warp(block.timestamp + 30 days);
+        vm.warp(leaves);
 
         // A tenth of the backing left with a tenth of the tokens: the floor is where it was, and the
         // second seller is paid against the state the first one left, not against a cached number.
@@ -277,8 +278,24 @@ contract VaultTest is Setup {
         vault.sell(0, 0);
     }
 
-    // ── The bucket ──
-    // A fifth of the 2 000 tokens in wallets: 400 can leave at the floor before the discount.
+    // ── The window ──
+    // A fifth of the 2 000 tokens in wallets: 400 can leave at the floor within one window.
+
+    /// @dev The first second of the day `_days` after today.
+    function _dayStart(uint256 _days) internal view returns (uint256) {
+        return (block.timestamp / 1 days + _days) * 1 days;
+    }
+
+    /// @dev The first second of the day on which a sale made now has left the window.
+    function _dayItLeaves() internal view returns (uint256) {
+        return _dayStart(vault.WINDOW_DAYS());
+    }
+
+    /// @dev What a sale of `_amount` made now adds to the window, rounded up as the vault does.
+    function _shareOf(uint256 _amount) internal view returns (uint256) {
+        uint256 capacity = vault.windowCapacity();
+        return (_amount * 1e18 + capacity - 1) / capacity;
+    }
 
     function test_theOverflowIsPaidAtTheDiscountInTheSameSale() public {
         (uint256 total, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(1_000e18);
@@ -289,15 +306,15 @@ contract VaultTest is Setup {
 
         assertEq(paid, total);
         assertEq(paid, 20.37e6);
-        assertEq(vault.bucketAvailable(), 0);
+        assertEq(vault.windowAvailable(), 0);
         _assertBooksBalance();
     }
 
-    function test_aSaleThatFitsIsPaidAtTheFloorThoughItShrinksTheBucket() public {
-        assertEq(vault.bucketAvailable(), 400e18);
+    function test_aSaleThatFitsIsPaidAtTheFloorThoughItShrinksTheWindow() public {
+        assertEq(vault.windowAvailable(), 400e18);
 
         (, , uint256 atDiscount) = vault.quoteSplit(400e18);
-        assertEq(atDiscount, 0, "measured against the bucket the seller saw");
+        assertEq(atDiscount, 0, "measured against the window the seller saw");
         assertEq(_sell(holder, 400e18), 8.4e6);
     }
 
@@ -307,55 +324,51 @@ contract VaultTest is Setup {
         assertEq(vault.floor(), 21_630);
     }
 
-    function test_theBucketRefillsLinearlyInThirtyDays() public {
-        _sell(holder, 400e18);
-        uint256 capacity = vault.bucketCapacity();
-        assertEq(capacity, 320e18, "a fifth of the 1 600 still in wallets");
+    function test_theDiscountedPartStaysInTheWindowAsLong() public {
+        uint256 leaves = _dayItLeaves();
+        _sell(holder, 1_000e18);
+        // Every token presented counts: 1 000 against a window of 400.
+        assertEq(vault.windowUsed(), 2.5e18);
 
         vm.warp(block.timestamp + 15 days);
-        assertEq(vault.bucketAvailable(), capacity / 2);
+        assertEq(vault.windowAvailable(), 0, "nothing comes back before the sale leaves");
 
-        vm.warp(block.timestamp + 15 days);
-        assertEq(vault.bucketAvailable(), capacity);
+        vm.warp(leaves);
+        assertEq(vault.windowAvailable(), vault.windowCapacity(), "but no longer than the window");
     }
 
-    function test_aShrinkingFloatDoesNotMoveTheDayTheBucketIsFull() public {
-        uint256 soldAt = block.timestamp;
-        _sell(holder, 400e18);
-        vm.warp(soldAt + 16 days);
+    function test_aShrinkingFloatDoesNotMoveTheDayASaleLeaves() public {
+        uint256 leaves = _dayItLeaves();
+        _sell(holder, 200e18);
+        uint256 used = vault.windowUsed();
+        assertEq(used, 0.5e18);
 
-        uint256 used = vault.bucketUsed();
         // A fifth of the float leaves the denominator without a sale.
         vm.prank(holder2);
-        lnds.transfer(address(reserve), 320e18);
-        assertEq(vault.bucketCapacity(), 256e18);
-        assertEq(vault.bucketUsed(), used);
-        assertApproxEqAbs(vault.bucketAvailable(), uint256(256e18) * 16 / 30, 1e3, "the same share, of less");
+        lnds.transfer(address(reserve), 360e18);
+        assertEq(vault.windowCapacity(), 288e18);
+        assertEq(vault.windowUsed(), used);
+        assertEq(vault.windowAvailable(), 144e18, "the same share, of less");
 
-        vm.warp(soldAt + 30 days - 1);
-        assertLt(vault.bucketAvailable(), 256e18);
-        vm.warp(soldAt + 30 days);
-        assertEq(vault.bucketAvailable(), 256e18);
+        vm.warp(leaves);
+        assertEq(vault.windowAvailable(), 288e18);
     }
 
-    function test_aGrowingFloatDoesNotMoveTheDayTheBucketIsFull() public {
-        uint256 soldAt = block.timestamp;
-        _sell(holder, 400e18);
-        vm.warp(soldAt + 16 days);
+    function test_aGrowingFloatDoesNotMoveTheDayASaleLeaves() public {
+        uint256 leaves = _dayItLeaves();
+        _sell(holder, 200e18);
 
         vm.prank(owner);
-        lnds.mint(holder2, 320e18);
-        assertEq(vault.bucketCapacity(), 384e18);
-        assertApproxEqAbs(vault.bucketAvailable(), uint256(384e18) * 16 / 30, 1e3, "the same share, of more");
+        lnds.mint(holder2, 360e18);
+        assertEq(vault.windowCapacity(), 432e18);
+        assertEq(vault.windowAvailable(), 216e18, "the same share, of more");
 
-        vm.warp(soldAt + 30 days - 1);
-        assertLt(vault.bucketAvailable(), 384e18);
-        vm.warp(soldAt + 30 days);
-        assertEq(vault.bucketAvailable(), 384e18);
+        vm.warp(leaves);
+        assertEq(vault.windowAvailable(), 432e18);
     }
 
-    function test_quoteSplitMatchesASaleAfterAPartialRefill() public {
-        _sell(holder, 400e18);
+    function test_quoteSplitMatchesASaleInAPartlyUsedWindow() public {
+        _sell(holder, 200e18);
         vm.warp(block.timestamp + 7 days);
 
         (uint256 total, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(500e18);
@@ -365,30 +378,147 @@ contract VaultTest is Setup {
         _assertBooksBalance();
     }
 
-    function test_anEmptyBucketCapacityDoesNotRevert() public {
+    function test_anEmptyWindowCapacityDoesNotRevert() public {
         // Four wei in wallets: a fifth of that rounds to nothing.
         vm.startPrank(holder);
         lnds.transfer(address(reserve), IN_WALLETS / 2 - 4);
         vm.stopPrank();
         vm.prank(holder2);
         lnds.transfer(address(reserve), IN_WALLETS / 2);
-        assertEq(vault.bucketCapacity(), 0);
+        assertEq(vault.windowCapacity(), 0);
 
         uint256 floorBefore = vault.floor();
         uint256 paid = _sell(holder, 4);
-        assertEq(paid, (4 * floorBefore * 95) / 100 / 1e18, "all of it past the bucket");
+        assertEq(paid, (4 * floorBefore * 95) / 100 / 1e18, "all of it past the window");
+    }
+
+    // ── The window at the turn of a day ──
+
+    /// @dev Anything the slot kept of the old sale would come off a second time when the new sale
+    ///      in it leaves.
+    function test_aSlotReusedAWindowLaterHoldsOnlyTheNewSale() public {
+        uint256 start = _dayStart(0);
+        _sell(holder, 200e18);
+
+        // The first sale's slot, one window later.
+        vm.warp(start + 30 days);
+        uint256 reused = _shareOf(90e18);
+        _sell(holder, 90e18);
+
+        vm.warp(start + 50 days);
+        uint256 later = _shareOf(50e18);
+        _sell(holder2, 50e18);
+        assertEq(vault.windowUsed(), reused + later);
+
+        vm.warp(start + 60 days);
+        assertEq(vault.windowUsed(), later, "the reused slot leaves with only what was put in it");
+    }
+
+    function test_twoSalesOnOneDayLeaveTogether() public {
+        vm.warp(_dayStart(1) + 1 hours);
+        uint256 leaves = _dayItLeaves();
+        uint256 first = _shareOf(100e18);
+        _sell(holder, 100e18);
+        vm.warp(block.timestamp + 22 hours);
+        uint256 second = _shareOf(100e18);
+        _sell(holder2, 100e18);
+        assertEq(vault.windowUsed(), first + second);
+
+        vm.warp(leaves - 1);
+        assertEq(vault.windowUsed(), first + second);
+        vm.warp(leaves);
+        assertEq(vault.windowUsed(), 0);
+    }
+
+    /// @dev The window counts calendar days, its own day included, so how long a sale stays
+    ///      depends on the hour it was made at: the one made at the last second of its day leaves
+    ///      twenty-nine days and a second later.
+    function test_aSaleAtTheLastSecondOfItsDayLeavesAtTheTurnOfItsThirtiethDay() public {
+        vm.warp(_dayStart(1) - 1);
+        uint256 soldAt = block.timestamp;
+        _sell(holder, 400e18);
+
+        vm.warp(soldAt + 29 days);
+        assertEq(vault.windowAvailable(), 0);
+        vm.warp(soldAt + 29 days + 1);
+        assertEq(vault.windowAvailable(), vault.windowCapacity());
+    }
+
+    function test_aSaleAtTheFirstSecondOfItsDayStaysThirtyDays() public {
+        vm.warp(_dayStart(1));
+        uint256 soldAt = block.timestamp;
+        _sell(holder, 400e18);
+
+        vm.warp(soldAt + 30 days - 1);
+        assertEq(vault.windowAvailable(), 0);
+        vm.warp(soldAt + 30 days);
+        assertEq(vault.windowAvailable(), vault.windowCapacity());
+    }
+
+    /// @dev Twenty-nine days on is the last day the old sale is still in.
+    function test_aSaleTwentyNineDaysLaterStillSeesTheOldOne() public {
+        uint256 first = _shareOf(100e18);
+        _sell(holder, 100e18);
+
+        vm.warp(_dayStart(29));
+        uint256 second = _shareOf(100e18);
+        _sell(holder2, 100e18);
+        assertEq(vault.windowUsed(), first + second);
+    }
+
+    /// @dev Thirty days on is the first day it is out.
+    function test_aSaleThirtyDaysLaterSeesOnlyItself() public {
+        _sell(holder, 100e18);
+
+        vm.warp(_dayStart(30));
+        uint256 second = _shareOf(100e18);
+        _sell(holder2, 100e18);
+        assertEq(vault.windowUsed(), second);
+    }
+
+    /// @dev Checked against a model kept here: every sale is a (day, share) pair, and the window
+    ///      is the sum of those made in the last `WINDOW_DAYS` calendar days. Compared after every
+    ///      wait as well as after every sale, so a stale read is caught as well as a stale write.
+    function testFuzz_theWindowMatchesAModelOfItsDays(uint256[8] memory _amounts, uint256[8] memory _waits) public {
+        vm.prank(owner);
+        lnds.mint(holder2, 20_000e18);
+
+        uint256[8] memory days_;
+        uint256[8] memory shares;
+        uint256 n;
+        uint256 window = vault.WINDOW_DAYS();
+
+        for (uint256 i; i < 8; i++) {
+            vm.warp(block.timestamp + bound(_waits[i], 0, 45 days));
+            uint256 today = block.timestamp / 1 days;
+
+            uint256 expected;
+            for (uint256 j; j < n; j++) {
+                if (today < days_[j] + window) expected += shares[j];
+            }
+            assertEq(vault.windowUsed(), expected, "read after a wait");
+
+            uint256 amount = bound(_amounts[i], 1e18, 1_500e18);
+            if (vault.windowCapacity() == 0) break;
+            days_[n] = today;
+            shares[n] = _shareOf(amount);
+            n++;
+            _sell(holder2, amount);
+
+            assertEq(vault.windowUsed(), expected + shares[n - 1], "after the sale");
+        }
     }
 
     /// @dev Any order of sales, waits and float changes: every sale is paid what was quoted,
-    ///      between 95% and 100% of the floor, the floor never falls, and thirty days after the
-    ///      last sale the bucket is full.
-    function testFuzz_theBucketHoldsItsPromises(uint256[3] memory _amounts, uint256[3] memory _waits, uint256 _minted)
+    ///      between 95% and 100% of the floor, the floor never falls, and once the days of the
+    ///      last sale are up the window is empty.
+    function testFuzz_theWindowHoldsItsPromises(uint256[3] memory _amounts, uint256[3] memory _waits, uint256 _minted)
         public
     {
         vm.prank(owner);
         lnds.mint(holder2, bound(_minted, 1, 4_000e18));
 
-        uint256 lastSale = block.timestamp;
+        uint256 leaves = _dayItLeaves();
         for (uint256 i; i < 3; i++) {
             vm.warp(block.timestamp + bound(_waits[i], 0, 40 days));
 
@@ -397,11 +527,11 @@ contract VaultTest is Setup {
 
             uint256 floorBefore = vault.floor();
             (uint256 quoted, uint256 atFloor, uint256 atDiscount) = vault.quoteSplit(amount);
-            uint256 room = vault.bucketAvailable();
+            uint256 room = vault.windowAvailable();
             if (quoted == 0) continue;
 
             uint256 paid = _sell(holder2, amount);
-            lastSale = block.timestamp;
+            leaves = _dayItLeaves();
 
             assertEq(paid, quoted);
             assertEq(paid, atFloor + atDiscount);
@@ -409,12 +539,12 @@ contract VaultTest is Setup {
             assertGe(paid + 2, (amount * floorBefore * 95) / 100 / 1e18);
             if (amount <= room) assertEq(atDiscount, 0);
             assertGe(vault.floor(), floorBefore);
-            assertLe(vault.bucketUsed(), 1e18);
             _assertBooksBalance();
         }
 
-        vm.warp(lastSale + 30 days);
-        assertEq(vault.bucketAvailable(), vault.bucketCapacity());
+        vm.warp(leaves);
+        assertEq(vault.windowUsed(), 0);
+        assertEq(vault.windowAvailable(), vault.windowCapacity());
     }
 
     // ── The queue ──
@@ -775,20 +905,20 @@ contract VaultTest is Setup {
         _assertBooksBalance();
     }
 
-    function test_sellForLeavesTheBucketAlone() public {
-        uint256 roomBefore = vault.bucketAvailable();
+    function test_sellForLeavesTheWindowAlone() public {
+        uint256 roomBefore = vault.windowAvailable();
 
         _sellFor(holder, 100e18);
 
         // The capacity is measured on the denominator, which the sale shrank.
-        assertEq(vault.bucketUsed(), 0);
-        assertLt(vault.bucketAvailable(), roomBefore);
+        assertEq(vault.windowUsed(), 0);
+        assertLt(vault.windowAvailable(), roomBefore);
     }
 
-    function test_sellForPaysTheFloorPastAnEmptyBucket() public {
+    function test_sellForPaysTheFloorPastAFullWindow() public {
         // 20% of 2 000 tokens.
         _sell(holder, 400e18);
-        assertEq(vault.bucketAvailable(), 0);
+        assertEq(vault.windowAvailable(), 0);
 
         assertEq(_sellFor(holder2, 100e18), 2.1e6);
     }

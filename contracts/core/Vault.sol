@@ -29,10 +29,9 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @notice The floor is priced per one whole 8LNDS, `10 ** TOKEN_DECIMALS` units.
     uint256 public constant TOKEN_DECIMALS = 18;
 
-    /// @notice All of the bucket, as a share.
-    /// @dev Far finer than `BASIS_POINTS`: a second of refill is one part in 2 592 000, which would
-    ///      round to nothing there.
-    uint256 public constant BUCKET_FULL = 1e18;
+    /// @notice All of the window, as a share.
+    /// @dev Far finer than `BASIS_POINTS`, so that a small sale still leaves a trace in the window.
+    uint256 public constant WINDOW_FULL = 1e18;
 
     /// @notice The least of the backing that must still be on chain after a placement. Checked at
     ///         `placeFunds` and nowhere else: a buffer that buybacks later eat
@@ -40,12 +39,14 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @dev A setter would need a lower bound of its own, and nobody has asked for one.
     uint256 public constant MIN_BUFFER = 400_000;
 
-    /// @notice The bucket's share of the denominator: what can leave at the floor in thirty days.
-    uint256 public constant BUCKET_SHARE = 200_000;
+    /// @notice The window's share of the denominator: what can leave at the floor within it.
+    uint256 public constant WINDOW_SHARE = 200_000;
 
-    uint256 public constant BUCKET_REFILL = 30 days;
+    /// @notice How many calendar days (UTC) a sale stays in the window, its own day included. A
+    ///         sale made on day `d` leaves it at the start of day `d + WINDOW_DAYS`, whole.
+    uint256 public constant WINDOW_DAYS = 30;
 
-    /// @notice What a token past the bucket is paid, as a share of the floor. Part of the public
+    /// @notice What a token past the window is paid, as a share of the floor. Part of the public
     ///         promise, so it is not a parameter.
     uint256 public constant DISCOUNT_PRICE = 950_000;
 
@@ -73,12 +74,14 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     uint256 public totalBoughtTokens;
     uint256 public totalPaidUsdc;
 
-    /// @notice How much of the bucket is used, `BUCKET_FULL` being all of it, as of `bucketUpdatedAt`.
-    /// @dev A share rather than a token count: the capacity follows the denominator, and a share
-    ///      drains on the same clock whatever the capacity does, so a change of the float resizes
-    ///      the bucket without moving the day it is full again.
-    uint256 public bucketUsed;
-    uint256 public bucketUpdatedAt;
+    /// @dev What each of the last `WINDOW_DAYS` days took of the window, as a share, in a ring:
+    ///      day `d` sits at `d % WINDOW_DAYS`. A share rather than a token count: a change of the
+    ///      float resizes the window without moving the day a sale leaves it.
+    uint256[WINDOW_DAYS] private _windowDays;
+    /// @dev The sum of `_windowDays` as of `_windowDay`.
+    uint256 private _windowSum;
+    /// @dev The last day the ring was brought up to.
+    uint256 private _windowDay;
 
     struct Ticket {
         address holder;
@@ -164,7 +167,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         usdc = IERC20(_usdc);
         managerRegistry = IManagerRegistry(_managerRegistry);
         fundraise = _fundraise;
-        bucketUpdatedAt = block.timestamp;
+        _windowDay = block.timestamp / 1 days;
     }
 
     // ── The floor ──
@@ -193,7 +196,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     }
 
     /// @notice What a buyback pays, split into USDC paid at the floor and USDC paid at the
-    ///         discount. A buyback that spills over the bucket does not pay the same per token
+    ///         discount. A buyback that spills over the window does not pay the same per token
     ///         across the whole amount, and the holder sees that before signing.
     /// @dev Down, always. At a buyback priced exactly at the floor there is no slack, so rounding
     ///      up would drop the floor on the second transaction.
@@ -202,54 +205,89 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         view
         returns (uint256 usdcOut, uint256 atFloor, uint256 atDiscount)
     {
-        (, atFloor, atDiscount, ) = _split(_tokenAmount);
+        (, atFloor, atDiscount, ) = _split(_tokenAmount, windowUsed());
         usdcOut = atFloor + atDiscount;
     }
 
-    // ── The bucket ──
+    // ── The window ──
 
-    function bucketCapacity() public view returns (uint256) {
-        return Math.mulDiv(denominator(), BUCKET_SHARE, BASIS_POINTS);
+    /// @notice Tokens that can leave at the floor within one window, at today's float.
+    function windowCapacity() public view returns (uint256) {
+        return Math.mulDiv(denominator(), WINDOW_SHARE, BASIS_POINTS);
     }
 
     /// @notice Tokens that can be sold at the floor right now.
-    function bucketAvailable() public view returns (uint256) {
-        return _bucketRoom(bucketCapacity(), _bucketUsedNow());
+    function windowAvailable() public view returns (uint256) {
+        return _room(windowCapacity(), windowUsed());
     }
 
-    /// @dev Rounded down, so the bucket drains no faster than it should.
-    function _bucketUsedNow() private view returns (uint256) {
-        uint256 drained = Math.mulDiv(block.timestamp - bucketUpdatedAt, BUCKET_FULL, BUCKET_REFILL);
-        uint256 used = bucketUsed;
-        return used > drained ? used - drained : 0;
+    /// @notice How much of the window the last `WINDOW_DAYS` days took, `WINDOW_FULL` being all of
+    ///         it. Can exceed it: every token presented counts, the discounted ones included.
+    function windowUsed() public view returns (uint256 used) {
+        uint256 today = block.timestamp / 1 days;
+        uint256 last = _windowDay;
+        if (today >= last + WINDOW_DAYS) return 0;
+
+        used = _windowSum;
+        for (uint256 d = last + 1; d <= today; ) {
+            used -= _windowDays[d % WINDOW_DAYS];
+            unchecked {
+                ++d;
+            }
+        }
     }
 
-    function _bucketRoom(uint256 _capacity, uint256 _used) private pure returns (uint256) {
-        return Math.mulDiv(_capacity, BUCKET_FULL - _used, BUCKET_FULL);
+    /// @dev The write-side twin of `windowUsed`: empties the slots of the days that left the window
+    ///      since the last sale, at most `WINDOW_DAYS` of them, and returns what is left. The caller
+    ///      writes the sum back, together with its own sale.
+    function _advanceWindow() private returns (uint256 used) {
+        uint256 today = block.timestamp / 1 days;
+        uint256 last = _windowDay;
+        used = _windowSum;
+        if (today == last) return used;
+
+        uint256 elapsed = today - last;
+        if (elapsed > WINDOW_DAYS) elapsed = WINDOW_DAYS;
+        for (uint256 d = today - elapsed + 1; d <= today; ) {
+            uint256 slot = d % WINDOW_DAYS;
+            uint256 leaving = _windowDays[slot];
+            if (leaving != 0) {
+                used -= leaving;
+                delete _windowDays[slot];
+            }
+            unchecked {
+                ++d;
+            }
+        }
+
+        _windowDay = today;
+    }
+
+    function _room(uint256 _capacity, uint256 _used) private pure returns (uint256) {
+        if (_used >= WINDOW_FULL) return 0;
+        return Math.mulDiv(_capacity, WINDOW_FULL - _used, WINDOW_FULL);
     }
 
     /// @dev Everything is read before the sale: the capacity it is measured against is the one the
-    ///      seller saw, even though the sale itself shrinks the denominator.
-    function _split(uint256 _tokenAmount)
+    ///      seller saw, even though the sale itself shrinks the denominator. The whole amount enters
+    ///      the window, the part past it included: the rule counts what was presented, not what was
+    ///      paid at the floor.
+    function _split(uint256 _tokenAmount, uint256 _used)
         private
         view
-        returns (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter)
+        returns (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 share)
     {
         currentFloor = floor();
 
-        uint256 capacity = bucketCapacity();
-        usedAfter = _bucketUsedNow();
-        uint256 room = _bucketRoom(capacity, usedAfter);
+        uint256 capacity = windowCapacity();
+        uint256 room = _room(capacity, _used);
         uint256 tokensAtFloor = _tokenAmount < room ? _tokenAmount : room;
 
         atFloor = Math.mulDiv(tokensAtFloor, currentFloor, 10 ** TOKEN_DECIMALS);
         atDiscount = Math.mulDiv(_tokenAmount - tokensAtFloor, currentFloor * DISCOUNT_PRICE, 10 ** TOKEN_DECIMALS * BASIS_POINTS);
 
-        // Up, so the bucket never reads roomier than it is.
-        if (tokensAtFloor != 0) {
-            usedAfter += Math.mulDiv(tokensAtFloor, BUCKET_FULL, capacity, Math.Rounding.Ceil);
-            if (usedAfter > BUCKET_FULL) usedAfter = BUCKET_FULL;
-        }
+        // Up, so the window never reads roomier than it is.
+        if (capacity != 0) share = Math.mulDiv(_tokenAmount, WINDOW_FULL, capacity, Math.Rounding.Ceil);
     }
 
     function available() public view returns (uint256) {
@@ -305,8 +343,9 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         if (_tokenAmount == 0) revert ZeroAmount();
         _checkSeller(msg.sender);
 
-        (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 usedAfter) =
-            _split(_tokenAmount);
+        uint256 used = _advanceWindow();
+        (uint256 currentFloor, uint256 atFloor, uint256 atDiscount, uint256 share) =
+            _split(_tokenAmount, used);
 
         uint256 usdcAmount = atFloor + atDiscount;
         if (usdcAmount == 0) revert AmountTooSmall();
@@ -319,8 +358,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
         uint256 owed = usdcAmount - paidNow;
 
         backing -= usdcAmount;
-        bucketUsed = usedAfter;
-        bucketUpdatedAt = block.timestamp;
+        _windowDays[(block.timestamp / 1 days) % WINDOW_DAYS] += share;
+        _windowSum = used + share;
         totalBoughtTokens += _tokenAmount;
         totalPaidUsdc += paidNow;
         if (owed != 0) _queue(msg.sender, _tokenAmount, owed);
@@ -333,7 +372,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     /**
      * @notice A buyback paid to `fundraise`, for a holder investing with tokens. Always at the
-     *         floor and outside the bucket: the money stays on the platform. Paid in full or not at
+     *         floor and outside the window: the money stays on the platform. Paid in full or not at
      *         all, never queued.
      * @dev The holder's `approve` is to this contract; only `fundraise` may spend it, and it passes
      *      its own caller as `_holder`.
