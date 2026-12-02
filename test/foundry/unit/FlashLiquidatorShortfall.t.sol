@@ -67,6 +67,10 @@ contract MockOracle {
     function getPrice(address token) external view returns (IOraclePrice.PriceResult memory r) {
         r.price = priceOf[token];
     }
+
+    function sequencerReady() external pure returns (bool) {
+        return true;
+    }
 }
 
 /// @notice Factory mock returning a configured pair address for a token couple.

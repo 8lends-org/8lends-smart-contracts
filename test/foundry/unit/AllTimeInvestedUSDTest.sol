@@ -47,51 +47,6 @@ contract AllTimeInvestedUSDTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-011: _invest non-USDC without oracle: allTimeInvestedUSD NOT incremented
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP011_investNonUSDC_noOracle_notIncremented() public {
-        // GAP-011: _invest non-USDC without oracle: allTimeInvestedUSD NOT incremented
-        MockUSDC otherToken = new MockUSDC();
-
-        Fundraise.Project memory proj = Fundraise.Project({
-            hardCap: 10_000e6,
-            softCap: 100e6,
-            totalInvested: 0,
-            startAt: block.timestamp - 10,
-            preFundDuration: 7 days,
-            investorInterestRate: INVESTOR_INTEREST,
-            openStageEndAt: block.timestamp + 7 days,
-            innerStruct: Fundraise.InnerProjectStruct({
-                platformInterestRate: PLATFORM_FEE,
-                totalRepaid: 0,
-                borrower: borrower,
-                fundedTime: 0,
-                loanToken: IERC20(address(otherToken)),
-                stage: Fundraise.Stage.ComingSoon
-            })
-        });
-        vm.prank(manager);
-        uint256 pid = fundraise.createProject(proj, _nextProjectHash());
-
-        // Mint otherToken and invest directly
-        vm.prank(owner);
-        otherToken.mint(investor, 500e6);
-        vm.prank(investor);
-        otherToken.approve(address(fundraise), 500e6);
-
-        uint256 currentNonce = fundraise.userNonces(investor);
-        uint256 nonceForSig = currentNonce + 1;
-        bytes memory sig = _signInvest(investor, pid, 500e6, nonceForSig, inviter);
-
-        vm.prank(investor);
-        fundraise.investUpdateV2(pid, 500e6, nonceForSig, sig, inviter);
-
-        // _tryToUSD returns 0 for non-USDC without oracle → allTimeInvestedUSD not incremented
-        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "allTimeInvestedUSD should remain 0");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // GAP-012: withdrawInvestment: allTimeInvestedUSD decremented correctly
     // ─────────────────────────────────────────────────────────────────────────
 

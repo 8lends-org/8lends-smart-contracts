@@ -236,11 +236,6 @@
     "type": "error"
   },
   {
-    "inputs": [],
-    "name": "OracleNotSet",
-    "type": "error"
-  },
-  {
     "inputs": [
       {
         "internalType": "address",

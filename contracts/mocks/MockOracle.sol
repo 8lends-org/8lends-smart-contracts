@@ -8,8 +8,18 @@ contract MockOracle {
     uint8 public constant priceDecimals = 8;
     mapping(address => uint256) public prices;
 
+    bool public sequencerDown;
+
     function setPrice(address _token, uint256 _price) external {
         prices[_token] = _price;
+    }
+
+    function setSequencerDown(bool _down) external {
+        sequencerDown = _down;
+    }
+
+    function sequencerReady() external view returns (bool) {
+        return !sequencerDown;
     }
 
     function getPrice(address _token) external view returns (IOracle.PriceResult memory result) {

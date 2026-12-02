@@ -45,6 +45,9 @@ library ErrorsLib {
     /// @notice Thrown when the oracle returns zero price for the loan token (division by zero).
     string internal constant ZERO_ORACLE_PRICE = "zero oracle price";
 
+    /// @notice Thrown when prices are not trusted because the L2 sequencer is down or just came back.
+    string internal constant SEQUENCER_NOT_READY = "sequencer not ready";
+
     /// @notice Thrown when the caller is not authorized to conduct an action.
     string internal constant UNAUTHORIZED = "unauthorized";
 

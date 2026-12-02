@@ -238,46 +238,4 @@ contract KycLessLimitTest is Setup {
 
         assertEq(fundraise.allTimeInvestedUSD(investor), 250e6, "allTimeInvestedUSD should be 250e6 (1:1 USDC)");
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // GAP-009: _toUSD without oracle, non-USDC — revert OracleNotSet
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP009_toUSD_noOracle_nonUSDC_reverts() public {
-        // GAP-009: _toUSD without oracle, non-USDC — revert OracleNotSet
-        // investFromEscrow requires loanToken == USDC, so we can't test non-USDC via escrow path.
-        // Instead, test via kycLessInvestable which also calls _toUSD internally.
-        // Actually, investFromEscrow checks loanToken == usdc first, so non-USDC would revert LoanTokenNotUsdc.
-        // The OracleNotSet revert is tested via _toUSD → kycLessInvestable with a non-USDC project.
-        // But kycLessInvestable will also call _toUSD which will revert for non-USDC without oracle.
-        // Let's test via direct investUpdateV2 with a non-USDC token — _tryToUSD returns 0,
-        // so allTimeInvestedUSD won't increment.
-        // For a pure _toUSD revert, we test via kycLessInvestable on a non-USDC project.
-
-        // Create a project with non-USDC loanToken
-        MockUSDC otherToken = new MockUSDC();
-        Fundraise.Project memory proj = Fundraise.Project({
-            hardCap: 10_000e6,
-            softCap: 100e6,
-            totalInvested: 0,
-            startAt: block.timestamp - 10,
-            preFundDuration: 7 days,
-            investorInterestRate: INVESTOR_INTEREST,
-            openStageEndAt: block.timestamp + 7 days,
-            innerStruct: Fundraise.InnerProjectStruct({
-                platformInterestRate: PLATFORM_FEE,
-                totalRepaid: 0,
-                borrower: borrower,
-                fundedTime: 0,
-                loanToken: IERC20(address(otherToken)),
-                stage: Fundraise.Stage.ComingSoon
-            })
-        });
-        vm.prank(manager);
-        uint256 pid = fundraise.createProject(proj, _nextProjectHash());
-
-        // kycLessInvestable calls _toUSD which should revert OracleNotSet for non-USDC
-        vm.expectRevert(Fundraise.OracleNotSet.selector);
-        fundraise.kycLessInvestable(pid, investor, 100e6);
-    }
 }

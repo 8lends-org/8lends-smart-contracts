@@ -69,7 +69,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     error PreFundDurationMustBePositive();
     error BorrowerMustBeSet();
     error LoanTokenMustBeSet();
-    error OracleNotSet();
     error LoanTokenPriceZero();
     error KycLessLimitExceeded();
     error NotAmlGateway();
@@ -993,55 +992,55 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit OracleUpdated(_oracle);
     }
 
-    /// @notice Best-effort USD conversion: returns 0 if token cannot be priced (no oracle, not USDC).
-    /// @dev Used in _invest to track allTimeInvestedUSD without blocking non-USDC investments.
-    ///      Safe because investFromEscrow enforces loanToken == USDC (always priceable).
+    /// @notice Best-effort USD conversion for bookkeeping: the oracle's answer when it has one, otherwise 1:1.
+    /// @dev loanToken is always USDC (6 decimals, the same scale as BASIS_POINTS), so 1:1 is a safe fallback.
+    ///      Used in _invest and withdrawInvestment so that an unknown price never blocks investing or a refund.
+    ///      The KYC-less cap uses _toUSD instead: there an unknown price must refuse.
     function _tryToUSD(uint256 _amount, address _loanToken) internal view returns (uint256) {
         if (oracle != address(0)) {
-            return _toUSD(_amount, _loanToken);
+            (uint256 usd, PriceStatus status) = _oracleToUSD(_amount, _loanToken);
+            if (status == PriceStatus.Ok) return usd;
         }
-        if (rewardSystem != address(0) && _loanToken == IRewardSystem(rewardSystem).usdc()) {
-            return _amount;
-        }
-        return 0;
+        return _amount;
     }
 
     /// @notice Convert token amount to USD in Fundraise scale (BASIS_POINTS = 1 USD = 1_000_000).
-    /// @dev If oracle is not set, falls back to 1:1 for USDC (6 dec, same scale as BASIS_POINTS).
-    ///      For any other token without oracle — reverts.
+    /// @dev Without an oracle, 1:1: loanToken is always USDC. With one, an unknown or stale price reverts.
     function _toUSD(uint256 _amount, address _loanToken) internal view returns (uint256) {
-        if (oracle == address(0)) {
-            bool isUsdc = rewardSystem != address(0) &&
-                _loanToken == IRewardSystem(rewardSystem).usdc();
-            if (!isUsdc) revert OracleNotSet();
-            return _amount;
-        }
-        IOracle.PriceResult memory loanPriceResult = IOracle(oracle).getPrice(_loanToken);
-        if (loanPriceResult.price == 0) revert LoanTokenPriceZero();
+        if (oracle == address(0)) return _amount;
+        (uint256 usd, PriceStatus status) = _oracleToUSD(_amount, _loanToken);
+        if (status == PriceStatus.Zero) revert LoanTokenPriceZero();
+        if (status == PriceStatus.Stale) revert StalePriceData();
+        return usd;
+    }
 
-        // Staleness guard (opt-in: maxPriceAge > 0)
+    enum PriceStatus { Ok, Zero, Stale }
+
+    /// @dev Oracle conversion with the outcome as a status, so callers choose between reverting and a fallback.
+    function _oracleToUSD(uint256 _amount, address _loanToken) internal view returns (uint256, PriceStatus) {
+        IOracle.PriceResult memory loanPriceResult = IOracle(oracle).getPrice(_loanToken);
+        if (loanPriceResult.price == 0) return (0, PriceStatus.Zero);
+
+        // Staleness guard (opt-in: maxPriceAge > 0). Uniswap is on-chain (always fresh); None has no timestamp.
         if (maxPriceAge > 0) {
             uint256 updatedAt;
-            if (loanPriceResult.priceSource == IOracle.PriceSource.Pyth) {
-                updatedAt = loanPriceResult.pythUpdatedAt;
-            } else if (loanPriceResult.priceSource == IOracle.PriceSource.ChainLink) {
-                updatedAt = loanPriceResult.chainLinkUpdatedAt;
-            }
-            // Uniswap is on-chain (always fresh); None has no timestamp to check
-            if (
-                loanPriceResult.priceSource == IOracle.PriceSource.Pyth ||
-                loanPriceResult.priceSource == IOracle.PriceSource.ChainLink
-            ) {
-                if (block.timestamp - updatedAt > maxPriceAge) revert StalePriceData();
+            if (loanPriceResult.priceSource == IOracle.PriceSource.Pyth) updatedAt = loanPriceResult.pythUpdatedAt;
+            else if (loanPriceResult.priceSource == IOracle.PriceSource.ChainLink) updatedAt = loanPriceResult.chainLinkUpdatedAt;
+            else updatedAt = block.timestamp;
+            if (updatedAt < block.timestamp && block.timestamp - updatedAt > maxPriceAge) {
+                return (0, PriceStatus.Stale);
             }
         }
 
         uint8 priceDecimals = IOracle(oracle).priceDecimals();
         uint8 loanTokenDecimals = IERC20Metadata(_loanToken).decimals();
-        return Math.mulDiv(
-            _amount,
-            uint256(loanPriceResult.price) * BASIS_POINTS,
-            10 ** (uint256(priceDecimals) + uint256(loanTokenDecimals))
+        return (
+            Math.mulDiv(
+                _amount,
+                uint256(loanPriceResult.price) * BASIS_POINTS,
+                10 ** (uint256(priceDecimals) + uint256(loanTokenDecimals))
+            ),
+            PriceStatus.Ok
         );
     }
 

@@ -345,20 +345,19 @@ contract OracleStalenessTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-032: Staleness in investUpdateV2 path (_tryToUSD → _toUSD)
+    // GAP-032: a stale price does not block investUpdateV2; USDC is counted 1:1 instead
     // ─────────────────────────────────────────────────────────────────────────
 
-    function test_GAP032_staleness_investUpdateV2_reverts() public {
-        // GAP-032: Staleness in investUpdateV2 path (_tryToUSD → _toUSD)
-        // When oracle is set, _tryToUSD calls _toUSD which enforces staleness
+    function test_GAP032_staleness_investUpdateV2_fallsBackToOneToOne() public {
         vm.startPrank(owner);
         fundraise.setOracle(address(staleOracle));
         fundraise.setMaxPriceAge(3600);
         vm.stopPrank();
 
+        // 0.5 USD would show if the stale price were used; 1:1 shows that it was not.
         staleOracle.setConfig(
             address(usdc),
-            1e8,
+            0.5e8,
             IOracle.PriceSource.ChainLink,
             0,
             block.timestamp - 7200 // stale ChainLink
@@ -366,7 +365,6 @@ contract OracleStalenessTest is Setup {
 
         uint256 pid = _createProject(100e6, 10_000e6);
 
-        // investUpdateV2 calls _invest which calls _tryToUSD → _toUSD → revert
         vm.prank(owner);
         usdc.mint(investor, 100e6);
         vm.prank(investor);
@@ -375,8 +373,64 @@ contract OracleStalenessTest is Setup {
         uint256 nonce = fundraise.userNonces(investor) + 1;
         bytes memory sig = _signInvest(investor, pid, 100e6, nonce, inviter);
 
+        uint256 before = fundraise.allTimeInvestedUSD(investor);
         vm.prank(investor);
-        vm.expectRevert(Fundraise.StalePriceData.selector);
         fundraise.investUpdateV2(pid, 100e6, nonce, sig, inviter);
+        assertEq(fundraise.allTimeInvestedUSD(investor) - before, 100e6);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // No source answers: investing and refunds go on with USDC 1:1, the KYC-less cap refuses
+    // ─────────────────────────────────────────────────────────────────────────
+
+    function _investSigned(uint256 pid, uint256 amount) internal {
+        vm.prank(owner);
+        usdc.mint(investor, amount);
+        vm.prank(investor);
+        usdc.approve(address(fundraise), amount);
+        uint256 nonce = fundraise.userNonces(investor) + 1;
+        bytes memory sig = _signInvest(investor, pid, amount, nonce, inviter);
+        vm.prank(investor);
+        fundraise.investUpdateV2(pid, amount, nonce, sig, inviter);
+    }
+
+    function test_noPrice_investAndRefund_countUsdcOneToOne() public {
+        vm.prank(owner);
+        fundraise.setOracle(address(staleOracle));
+        staleOracle.setConfig(address(usdc), 0, IOracle.PriceSource.None, 0, 0);
+
+        uint256 pid = _createProject(100e6, 10_000e6);
+        _investSigned(pid, 300e6);
+        assertEq(fundraise.allTimeInvestedUSD(investor), 300e6);
+
+        vm.prank(manager);
+        fundraise.cancelProject(pid);
+        vm.prank(investor);
+        fundraise.withdrawInvestment(pid, investor);
+        assertEq(fundraise.allTimeInvestedUSD(investor), 0);
+    }
+
+    function test_noPrice_investFromEscrow_reverts() public {
+        vm.prank(owner);
+        fundraise.setOracle(address(staleOracle));
+        staleOracle.setConfig(address(usdc), 0, IOracle.PriceSource.None, 0, 0);
+
+        uint256 pid = _createProject(100e6, 10_000e6);
+        AmlEscrow escrow = _createEscrow(investor);
+        uint256 reqId = _escrowInvest(escrow, investor, pid, 100e6, inviter);
+
+        vm.prank(backend);
+        vm.expectRevert(Fundraise.LoanTokenPriceZero.selector);
+        escrowFactory.approveInvest(investor, reqId);
+    }
+
+    function test_noPrice_kycLessInvestable_reverts() public {
+        vm.prank(owner);
+        fundraise.setOracle(address(staleOracle));
+        staleOracle.setConfig(address(usdc), 0, IOracle.PriceSource.None, 0, 0);
+        uint256 pid = _createProject(100e6, 10_000e6);
+
+        vm.expectRevert(Fundraise.LoanTokenPriceZero.selector);
+        fundraise.kycLessInvestable(pid, investor, 100e6);
     }
 }

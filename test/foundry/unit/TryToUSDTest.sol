@@ -85,64 +85,6 @@ contract TryToUSDTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-019: _tryToUSD no oracle, non-USDC → returns 0
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP019_tryToUSD_noOracle_nonUSDC_returns0() public {
-        // GAP-019: _tryToUSD: no oracle, non-USDC → returns 0
-        MockUSDC otherToken = new MockUSDC();
-
-        Fundraise.Project memory proj = Fundraise.Project({
-            hardCap: 10_000e6,
-            softCap: 100e6,
-            totalInvested: 0,
-            startAt: block.timestamp - 10,
-            preFundDuration: 7 days,
-            investorInterestRate: INVESTOR_INTEREST,
-            openStageEndAt: block.timestamp + 7 days,
-            innerStruct: Fundraise.InnerProjectStruct({
-                platformInterestRate: PLATFORM_FEE,
-                totalRepaid: 0,
-                borrower: borrower,
-                fundedTime: 0,
-                loanToken: IERC20(address(otherToken)),
-                stage: Fundraise.Stage.ComingSoon
-            })
-        });
-        vm.prank(manager);
-        uint256 pid = fundraise.createProject(proj, _nextProjectHash());
-
-        vm.prank(owner);
-        otherToken.mint(investor, 100e6);
-        vm.prank(investor);
-        otherToken.approve(address(fundraise), 100e6);
-
-        uint256 nonce = fundraise.userNonces(investor) + 1;
-        bytes memory sig = _signInvest(investor, pid, 100e6, nonce, inviter);
-        vm.prank(investor);
-        fundraise.investUpdateV2(pid, 100e6, nonce, sig, inviter);
-
-        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "should be 0 for non-USDC without oracle");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // GAP-020: _tryToUSD no oracle, rewardSystem == address(0) → returns 0
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP020_tryToUSD_noOracle_noRewardSystem_returns0() public {
-        // GAP-020: _tryToUSD: no oracle, rewardSystem == address(0) → returns 0
-        // Set rewardSystem to 0 so the USDC check in _tryToUSD can't resolve
-        vm.prank(owner);
-        fundraise.setRewardSystem(address(0));
-
-        uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 100e6, inviter);
-
-        // _tryToUSD: oracle == 0, rewardSystem == 0 → returns 0
-        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "should be 0 when rewardSystem is zero");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // GAP-021: _toUSD oracle price == 0 → revert LoanTokenPriceZero
     // ─────────────────────────────────────────────────────────────────────────
 

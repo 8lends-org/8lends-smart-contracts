@@ -20,4 +20,7 @@ interface IOraclePrice {
     }
 
     function getPrice(address token) external view returns (PriceResult memory);
+
+    /// @notice False while the L2 sequencer is down or within the grace period after it came back.
+    function sequencerReady() external view returns (bool);
 }

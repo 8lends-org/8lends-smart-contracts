@@ -6,6 +6,7 @@ import { parseUnits } from "ethers";
 import { FixedRateIrm, Lending8, ManagerRegistry, MockOracle, USDC, WBTC } from "../../typechain-types";
 
 const WAD = 10n ** 18n;
+const ONE_USDC = 10n ** 6n;
 const PRICE_DECIMALS = 8;
 
 /** WBTC price ~$67,000 in oracle scale (8 decimals). */
@@ -341,7 +342,6 @@ describe("Lending8", function () {
     }
 
     type Ctx = Awaited<ReturnType<typeof registryFixture>>;
-    const ONE_USDC = parseUnits("1", 6);
     const SMALL_WBTC = parseUnits("0.0001", 8);
 
     // The calls gated by authorization, each acting on A's position and paying the caller.
@@ -461,6 +461,52 @@ describe("Lending8", function () {
       expect(await lending8.managerRegistry()).to.equal(ethers.ZeroAddress);
       await expect(lending8.connect(user).withdraw(marketParams, ONE_USDC, 0n, user.address, user.address)).to.be
         .reverted;
+    });
+  });
+  describe("oracle handling", function () {
+    async function borrowerFixture() {
+      const f = await deployLending8Fixture();
+      const { lending8, usdc, wbtc, marketParams, user } = f;
+      await usdc.connect(user).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await wbtc.connect(user).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(user).supply(marketParams, parseUnits("10000", 6), 0n, user.address, "0x");
+      await lending8.connect(user).supplyCollateral(marketParams, parseUnits("0.01", 8), user.address, "0x");
+      await lending8.connect(user).borrow(marketParams, parseUnits("300", 6), 0n, user.address, user.address);
+      return f;
+    }
+
+    it("setOracle rejects zero", async function () {
+      const { lending8 } = await loadFixture(deployLending8Fixture);
+      await expect(lending8.setOracle(ethers.ZeroAddress)).to.be.revertedWith("zero address");
+    });
+
+    it("health reports the debt with interest accrued since the last update", async function () {
+      const { lending8, marketParams, user } = await loadFixture(borrowerFixture);
+      const marketId = buildMarketId(marketParams);
+      await time.increase(30 * 24 * 3600);
+
+      const [, , borrowed] = await lending8.health(marketParams, user.address);
+      const stored = (await lending8.market(marketId)).totalBorrowAssets;
+      expect(borrowed).to.be.gt(stored);
+    });
+
+    it("while the sequencer is not ready: borrow, collateral withdrawal and liquidation wait; top-up and repay pass", async function () {
+      const { lending8, oracle, usdc, marketParams, owner, user } = await loadFixture(borrowerFixture);
+      await oracle.setSequencerDown(true);
+
+      await expect(
+        lending8.connect(user).borrow(marketParams, ONE_USDC, 0n, user.address, user.address)
+      ).to.be.revertedWith("sequencer not ready");
+      await expect(
+        lending8.connect(user).withdrawCollateral(marketParams, 100n, user.address, user.address)
+      ).to.be.revertedWith("sequencer not ready");
+      await usdc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await expect(
+        lending8.connect(owner).liquidate(marketParams, user.address, 100n, 0n, "0x")
+      ).to.be.revertedWith("sequencer not ready");
+
+      await lending8.connect(user).supplyCollateral(marketParams, 100n, user.address, "0x");
+      await lending8.connect(user).repay(marketParams, ONE_USDC, 0n, user.address, "0x");
     });
   });
 });

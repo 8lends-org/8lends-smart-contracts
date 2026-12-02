@@ -116,6 +116,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
 
     /// @notice Set the global oracle (must implement getPrice(token) returning struct with .price in USD).
     function setOracle(address newOracle) external onlyOwner {
+        require(newOracle != address(0), ErrorsLib.ZERO_ADDRESS);
         oracle = newOracle;
         emit EventsLib.SetOracle(newOracle);
     }
@@ -645,6 +646,8 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     /// @dev Returns price of 1 raw collateral token in raw loan token units, scaled by 1e36.
     /// @dev Oracle prices are in priceDecimals (e.g. 8); conversion uses token decimals.
     function _getCollateralPrice(MarketParams memory marketParams) internal view returns (uint256) {
+        // Borrow, collateral withdrawal and liquidation wait out a sequencer outage; supply and repay never price.
+        require(IOraclePrice(oracle).sequencerReady(), ErrorsLib.SEQUENCER_NOT_READY);
         uint256 collateralUsd = IOraclePrice(oracle).getPrice(marketParams.collateralToken).price;
         require(collateralUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
         uint256 loanUsd = IOraclePrice(oracle).getPrice(marketParams.loanToken).price;
@@ -691,7 +694,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         require(market[marketId].lastUpdate != 0, ErrorsLib.MARKET_NOT_CREATED);
         uint256 collateralPrice = _getCollateralPrice(marketParams);
         maxBorrow = _maxBorrow(marketId, borrower, collateralPrice, marketParams.lltv);
-        borrowed = _borrowed(marketId, borrower);
+        borrowed = _accruedBorrowed(marketParams, marketId, borrower);
         lltv = marketParams.lltv;
         isHealthy = maxBorrow >= borrowed;
         return (isHealthy, maxBorrow, borrowed, lltv);

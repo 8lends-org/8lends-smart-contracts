@@ -6,14 +6,14 @@ import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "../interfaces/external/IAggregatorV3Interface.sol";
-import "../interfaces/external/IPyth.sol";
 import "../interfaces/external/IUniswapV3Pool.sol";
 import "../interfaces/external/IUniswapV2Pair.sol";
 import "./lib/TickMath.sol";
 import "./lib/FullMath.sol";
 
-/// @title Oracle: actual price from Chainlink, Pyth, Uniswap V3 TWAP (by freshness)
-/// @notice getPrice(token): Pyth if updated < 60s ago, else Chainlink if < 10min, else Uniswap V3 TWAP / Uniswap V2.
+/// @title Oracle: USD price from Chainlink, else Uniswap V3 TWAP / Uniswap V2
+/// @notice getPrice(token): Chainlink while its answer is within the token's max age, else Uniswap.
+/// Pyth is not read; its storage is kept for upgrade safety.
 /// @author 8lends team
 contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     enum PriceSource {
@@ -45,16 +45,24 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     uint256 public twapWindowSeconds;
     /// @dev Max allowed deviation between sources, in percent (e.g. 5 = 5%).
     uint256 public maxPriceChangePercent;
+    /// @notice Per-token Chainlink max age in seconds; zero falls back to chainLinkMaxAgeSec.
+    mapping(address => uint256) public chainLinkMaxAgeOf;
+    /// @notice Chainlink L2 sequencer uptime feed; zero means no sequencer to watch.
+    address public sequencerUptimeFeed;
+
+    /// @notice After the sequencer comes back, prices are not trusted for solvency for as long as it was down,
+    /// but at least MIN_SEQUENCER_GRACE and at most MAX_SEQUENCER_GRACE.
+    uint256 public constant MIN_SEQUENCER_GRACE = 10 minutes;
+    uint256 public constant MAX_SEQUENCER_GRACE = 1 hours;
 
     event ChainlinkFeedSet(address indexed token, address feed);
-    event PythPriceIdSet(address indexed token, bytes32 priceId);
     event UniswapPoolSet(address indexed token, address pool);
-    event PythSet(address pyth);
     event TwapWindowSecondsSet(uint256 sec);
     event PriceDecimalsSet(uint8 decimals);
-    event PythMaxAgeSecSet(uint256 sec);
     event ChainLinkMaxAgeSecSet(uint256 sec);
     event MaxPriceChangePercentSet(uint256 percent);
+    event ChainLinkMaxAgeOfSet(address indexed token, uint256 sec);
+    event SequencerUptimeFeedSet(address feed);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -74,12 +82,10 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    function setPyth(address _pyth) external onlyOwner {
-        pyth = _pyth;
-        emit PythSet(_pyth);
-    }
-
+    /// @notice Zero removes the pool. A non-zero address must hold code: reading one without code would revert
+    /// getPrice for the token, live Chainlink included.
     function setUniswapPool(address _token, address _pool) external onlyOwner {
+        require(_pool == address(0) || _pool.code.length > 0, "Oracle: pool has no code");
         uniswapPools[_token] = _pool;
         emit UniswapPoolSet(_token, _pool);
     }
@@ -94,24 +100,59 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit ChainlinkFeedSet(_token, _feed);
     }
 
-    function setPythPriceId(address _token, bytes32 _priceId) external onlyOwner {
-        pythPriceIds[_token] = _priceId;
-        emit PythPriceIdSet(_token, _priceId);
-    }
-
     function setPriceDecimals(uint8 _decimals) external onlyOwner {
         priceDecimals = _decimals;
         emit PriceDecimalsSet(_decimals);
     }
 
-    function setPythMaxAgeSec(uint256 _sec) external onlyOwner {
-        pythMaxAgeSec = _sec;
-        emit PythMaxAgeSecSet(_sec);
-    }
-
     function setChainLinkMaxAgeSec(uint256 _sec) external onlyOwner {
         chainLinkMaxAgeSec = _sec;
         emit ChainLinkMaxAgeSecSet(_sec);
+    }
+
+    /// @notice Chainlink max age for one token: its feed's heartbeat plus a margin. Zero restores the default.
+    function setChainLinkMaxAgeOf(address _token, uint256 _sec) external onlyOwner {
+        chainLinkMaxAgeOf[_token] = _sec;
+        emit ChainLinkMaxAgeOfSet(_token, _sec);
+    }
+
+    /// @notice Zero feed turns the sequencer check off.
+    function setSequencerUptimeFeed(address _feed) external onlyOwner {
+        sequencerUptimeFeed = _feed;
+        emit SequencerUptimeFeedSet(_feed);
+    }
+
+    /// @notice False while the sequencer is down, within the grace period after it is back, or when its feed cannot
+    /// be read. True when no feed is set.
+    function sequencerReady() external view returns (bool) {
+        address feed = sequencerUptimeFeed;
+        if (feed == address(0)) return true;
+        try IAggregatorV3Interface(feed).latestRoundData() returns (
+            uint80 roundId, int256 answer, uint256 startedAt, uint256, uint80
+        ) {
+            // answer 0 = up; startedAt is when the current status began, zero for an unusable round.
+            if (answer != 0 || startedAt == 0 || startedAt > block.timestamp) return false;
+            return block.timestamp - startedAt >= _sequencerGrace(feed, roundId, startedAt);
+        } catch {
+            return false;
+        }
+    }
+
+    /// @dev The outage length read from the previous round, clamped to [MIN, MAX]. When that round cannot be read
+    /// or is not an outage, MAX.
+    function _sequencerGrace(address _feed, uint80 _roundId, uint256 _upSince) internal view returns (uint256) {
+        if (_roundId == 0) return MAX_SEQUENCER_GRACE;
+        try IAggregatorV3Interface(_feed).getRoundData(_roundId - 1) returns (
+            uint80, int256 answer, uint256 downSince, uint256, uint80
+        ) {
+            if (answer != 1 || downSince == 0 || downSince > _upSince) return MAX_SEQUENCER_GRACE;
+            uint256 outage = _upSince - downSince;
+            if (outage < MIN_SEQUENCER_GRACE) return MIN_SEQUENCER_GRACE;
+            if (outage > MAX_SEQUENCER_GRACE) return MAX_SEQUENCER_GRACE;
+            return outage;
+        } catch {
+            return MAX_SEQUENCER_GRACE;
+        }
     }
 
     /// @param _percent Max deviation in percent (e.g. 5 = 5%), <= 100.
@@ -131,47 +172,28 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         return _price >= minAllowed && _price <= maxAllowed;
     }
 
-    /// @dev Returns true if _candidate is within deviation of all non-zero prices in the other two sources.
-    function _passesDeviationCheck(
-        uint256 _candidate,
-        uint256 _other1,
-        uint256 _other2
-    ) internal view returns (bool) {
-        if (_other1 > 0 && !_isWithinDeviation(_candidate, _other1)) return false;
-        if (_other2 > 0 && !_isWithinDeviation(_candidate, _other2)) return false;
-        return true;
-    }
-
-    /// @notice Returns all source prices (priceDecimals), actual price (by freshness), and chosen priceSource.
-    /// If the chosen source deviates from other available sources by more than maxPriceChangePercent, the next source is used; if none pass, price is 0.
+    /// @notice Returns source prices (priceDecimals), the chosen price and its source; pyth fields are always zero.
+    /// Only fresh sources are compared: a stale Chainlink answer neither wins nor vetoes Uniswap. Two fresh sources
+    /// more than maxPriceChangePercent apart give price 0. Uniswap is read from the current block and is always fresh.
     function getPrice(address _token) external view returns (PriceResult memory result) {
-        (result.pythPrice, result.pythUpdatedAt) = _getPythPriceAndTime(_token);
         (result.chainLinkPrice, result.chainLinkUpdatedAt) = _getChainlinkPriceAndTime(_token);
         result.uniswapPrice = _getUniswapTwapPrice(_token);
-        uint256 now_ = block.timestamp;
-        if (result.pythPrice > 0 && result.pythUpdatedAt > 0 && now_ - result.pythUpdatedAt <= pythMaxAgeSec) {
-            if (_passesDeviationCheck(result.pythPrice, result.chainLinkPrice, result.uniswapPrice)) {
-                result.price = result.pythPrice;
-                result.priceSource = PriceSource.Pyth;
-                return result;
-            }
-        }
-        if (result.chainLinkPrice > 0 && result.chainLinkUpdatedAt > 0 && now_ - result.chainLinkUpdatedAt <= chainLinkMaxAgeSec) {
-            if (_passesDeviationCheck(result.chainLinkPrice, result.pythPrice, result.uniswapPrice)) {
+        uint256 maxAge = chainLinkMaxAgeOf[_token];
+        if (maxAge == 0) maxAge = chainLinkMaxAgeSec;
+        // A timestamp ahead of the block is not stale: accept it rather than underflow.
+        bool chainLinkFresh = result.chainLinkPrice > 0 && result.chainLinkUpdatedAt > 0
+            && (result.chainLinkUpdatedAt >= block.timestamp || block.timestamp - result.chainLinkUpdatedAt <= maxAge);
+        if (chainLinkFresh) {
+            if (result.uniswapPrice == 0 || _isWithinDeviation(result.chainLinkPrice, result.uniswapPrice)) {
                 result.price = result.chainLinkPrice;
                 result.priceSource = PriceSource.ChainLink;
-                return result;
             }
+            return result;
         }
         if (result.uniswapPrice > 0) {
-            if (_passesDeviationCheck(result.uniswapPrice, result.pythPrice, result.chainLinkPrice)) {
-                result.price = result.uniswapPrice;
-                result.priceSource = PriceSource.Uniswap;
-                return result;
-            }
+            result.price = result.uniswapPrice;
+            result.priceSource = PriceSource.Uniswap;
         }
-        result.price = 0;
-        result.priceSource = PriceSource.None;
         return result;
     }
 
@@ -194,36 +216,10 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         }
     }
 
-    /// @dev Price and publishTime from Pyth. One scale: value = price * 10^expo -> target = price * 10^(expo + priceDecimals).
-    function _getPythPriceAndTime(address _token) internal view returns (uint256 price, uint256 publishTime) {
-        if (pyth == address(0)) return (0, 0);
-        bytes32 id = pythPriceIds[_token];
-        if (id == bytes32(0)) return (0, 0);
-        try IPyth(pyth).getPriceUnsafe(id) returns (IPyth.Price memory priceData) {
-            int64 p = priceData.price;
-            int32 expo = priceData.expo;
-            if (p <= 0) return (0, 0);
-            int32 shift = expo + int32(uint32(priceDecimals));
-            uint256 scaled;
-            if (shift == 0) {
-                scaled = uint256(int256(p));
-            } else if (shift > 0) {
-                scaled = uint256(int256(p)) * (10 ** uint256(uint32(shift)));
-            } else {
-                scaled = uint256(int256(p)) / (10 ** uint256(uint32(-shift)));
-            }
-            return (scaled, priceData.publishTime);
-        } catch {
-            return (0, 0);
-        }
-    }
-
     /// @dev Price from Uniswap: try V3 TWAP first; on error treat pool as V2 and use getReserves (priceDecimals).
-    /// @dev If poolAddr is address(1), return 1 USD in priceDecimals (for stablecoins without a real pool).
     function _getUniswapTwapPrice(address _token) internal view returns (uint256) {
         address poolAddr = uniswapPools[_token];
         if (poolAddr == address(0)) return 0;
-        if (poolAddr == address(1)) return _toDecimals(1000000, 6, priceDecimals);
         if (twapWindowSeconds > 0) {
             try IUniswapV3Pool(poolAddr).token0() returns (address token0) {
                 address token1 = IUniswapV3Pool(poolAddr).token1();
