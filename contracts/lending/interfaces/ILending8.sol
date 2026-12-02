@@ -66,6 +66,9 @@ interface ILending8Base {
     /// @notice The global oracle used to price collateral and loan tokens (getPrice(token).price in USD).
     function oracle() external view returns (address);
 
+    /// @notice The ManagerRegistry used to recognise admins.
+    function managerRegistry() external view returns (address);
+
     /// @notice Whether the `irm` is enabled.
     function isIrmEnabled(address irm) external view returns (bool);
 
@@ -93,10 +96,17 @@ interface ILending8Base {
     function setFee(MarketParams memory marketParams, uint256 newFee) external;
 
     /// @notice Sets `newFeeRecipient` as `feeRecipient` of the fee.
-    /// @dev Warning: If the fee recipient is set to the zero address, fees will accrue there and will be lost.
+    /// @dev Reverts on the zero address. The initializer sets the owner as the initial recipient.
     /// @dev Modifying the fee recipient will allow the new recipient to claim any pending fees not yet accrued. To
     /// ensure that the current recipient receives all due fees, accrue interest manually prior to making any changes.
     function setFeeRecipient(address newFeeRecipient) external;
+
+    /// @notice Sets the ManagerRegistry used to recognise admins. Owner only.
+    function setManagerRegistry(address newManagerRegistry) external;
+
+    /// @notice Withdraws `feeRecipient`'s supply in a market to `feeRecipient`, capped by market liquidity.
+    /// @dev Callable by the owner or a ManagerRegistry admin. Returns zeros when there is nothing to withdraw.
+    function withdrawFee(MarketParams memory marketParams) external returns (uint256 assets, uint256 shares);
 
     /// @notice Creates the market `marketParams`.
     /// @dev Here is the list of assumptions on the market's dependencies (tokens, IRM and oracle) that guarantees

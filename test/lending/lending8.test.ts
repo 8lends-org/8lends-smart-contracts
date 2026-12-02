@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { ethers, upgrades } from "hardhat";
-import { loadFixture } from "@nomicfoundation/hardhat-network-helpers";
+import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { parseUnits } from "ethers";
 import { FixedRateIrm, Lending8, MockOracle, USDC, WBTC } from "../../typechain-types";
@@ -225,6 +225,92 @@ describe("Lending8", function () {
       await expect(
         flashLiq.liquidate(buildMarketId(marketParams), user.address, parseUnits("10", 6))
       ).to.be.revertedWith("position is healthy");
+    });
+  });
+
+  describe("withdrawFee", function () {
+    async function feeFixture() {
+      const f = await deployLending8Fixture();
+      const { lending8, usdc, wbtc, marketParams, owner, user } = f;
+      const [, , admin, stranger, treasury] = await ethers.getSigners();
+
+      const registry = await upgrades.deployProxy(await ethers.getContractFactory("ManagerRegistry", owner), [], {
+        kind: "uups",
+      });
+      await registry.getFunction("setAdminStatus")(admin.address, true);
+      await lending8.setManagerRegistry(await registry.getAddress());
+      await lending8.setFeeRecipient(treasury.address);
+      await lending8.setFee(marketParams, (10n * WAD) / 100n);
+
+      await usdc.connect(user).approve(await lending8.getAddress(), parseUnits("100000", 6));
+      await lending8.connect(user).supply(marketParams, parseUnits("10000", 6), 0n, user.address, "0x");
+      await wbtc.connect(user).approve(await lending8.getAddress(), parseUnits("1", 8));
+      await lending8.connect(user).supplyCollateral(marketParams, parseUnits("1", 8), user.address, "0x");
+      await lending8.connect(user).borrow(marketParams, parseUnits("5000", 6), 0n, user.address, user.address);
+
+      await time.increase(365 * 24 * 3600);
+      return { ...f, admin, stranger, treasury, marketId: buildMarketId(marketParams) };
+    }
+
+    it("admin pulls the whole fee position to feeRecipient", async function () {
+      const { lending8, usdc, marketParams, admin, treasury, marketId } = await loadFixture(feeFixture);
+
+      await lending8.connect(admin).withdrawFee(marketParams);
+
+      // 5% on 5000 USDC for a year is ~256 USDC of interest (continuously compounded), 10% of it is the fee.
+      const received = await usdc.balanceOf(treasury.address);
+      expect(received).to.be.gt(parseUnits("25", 6));
+      expect(received).to.be.lt(parseUnits("26", 6));
+      expect((await lending8.position(marketId, treasury.address)).supplyShares).to.equal(0n);
+      expect(await usdc.balanceOf(admin.address)).to.equal(0n);
+    });
+
+    it("owner may call it too; a second call returns zeros", async function () {
+      const { lending8, marketParams, owner } = await loadFixture(feeFixture);
+      await lending8.connect(owner).withdrawFee(marketParams);
+      const [assets, shares] = await lending8.connect(owner).withdrawFee.staticCall(marketParams);
+      expect(assets).to.equal(0n);
+      expect(shares).to.equal(0n);
+    });
+
+    it("anyone else is refused", async function () {
+      const { lending8, marketParams, stranger, user } = await loadFixture(feeFixture);
+      await expect(lending8.connect(stranger).withdrawFee(marketParams)).to.be.revertedWith("unauthorized");
+      await expect(lending8.connect(user).withdrawFee(marketParams)).to.be.revertedWith("unauthorized");
+    });
+
+    it("is capped by market liquidity", async function () {
+      const { lending8, usdc, marketParams, admin, treasury, user, marketId } = await loadFixture(feeFixture);
+      // The supplier leaves; only about 5 USDC of free liquidity stay in the market.
+      const maxOut = await lending8.maxWithdraw(marketId, user.address);
+      await lending8.connect(user).withdraw(marketParams, maxOut - parseUnits("5", 6), 0n, user.address, user.address);
+
+      await lending8.connect(admin).withdrawFee(marketParams);
+
+      const m = await lending8.market(marketId);
+      expect(m.totalSupplyAssets).to.equal(m.totalBorrowAssets);
+      const received = await usdc.balanceOf(treasury.address);
+      expect(received).to.be.gt(0n);
+      expect(received).to.be.lte(parseUnits("5", 6) + 1n);
+      expect((await lending8.position(marketId, treasury.address)).supplyShares).to.be.gt(0n);
+    });
+  });
+
+  describe("fee recipient and registry settings", function () {
+    it("initializer makes the owner the fee recipient", async function () {
+      const { lending8, owner } = await loadFixture(deployLending8Fixture);
+      expect(await lending8.feeRecipient()).to.equal(owner.address);
+    });
+
+    it("setFeeRecipient rejects zero", async function () {
+      const { lending8 } = await loadFixture(deployLending8Fixture);
+      await expect(lending8.setFeeRecipient(ethers.ZeroAddress)).to.be.revertedWith("zero address");
+    });
+
+    it("setManagerRegistry is owner-only and rejects zero", async function () {
+      const { lending8, user } = await loadFixture(deployLending8Fixture);
+      await expect(lending8.connect(user).setManagerRegistry(user.address)).to.be.reverted;
+      await expect(lending8.setManagerRegistry(ethers.ZeroAddress)).to.be.revertedWith("zero address");
     });
   });
 });
