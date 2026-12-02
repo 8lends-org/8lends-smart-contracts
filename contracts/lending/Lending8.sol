@@ -23,7 +23,7 @@ import { MarketParamsLib } from "./lib/MarketParamsLib.sol";
 import { SafeTransferLib } from "./lib/SafeTransferLib.sol";
 
 /// @title Lending8
-/// @author 8lends
+/// @author 8lends, modified from Morpho Blue (https://github.com/morpho-org/morpho-blue)
 /// @notice Isolated lending protocol: separate markets (loan/collateral pair + IRM + LLTV), one global oracle; supply/borrow in shares, liquidations, flash loans.
 contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILending8StaticTyping {
     using MathLib for uint128;
@@ -58,7 +58,8 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     mapping(Id => MarketParams) public idToMarketParams;
     /// @notice Global oracle (getPrice(token).price = USD price); used to derive collateral/loan price (scale 1e36). Append-only for upgrade safety.
     address public oracle;
-    /// @notice ManagerRegistry: admins (isAdmin) may pull fee shares to feeRecipient. Append-only for upgrade safety.
+    /// @notice ManagerRegistry: admins (isAdmin) may pull fee shares to feeRecipient; freezes and recovery addresses
+    /// gate who manages a position. Append-only for upgrade safety.
     address public managerRegistry;
 
 
@@ -159,8 +160,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     /// @dev Owner or ManagerRegistry admin. The receiver is always feeRecipient, so the caller cannot redirect funds.
     function withdrawFee(MarketParams memory marketParams) external returns (uint256 assets, uint256 shares) {
         require(
-            msg.sender == owner()
-                || (managerRegistry != address(0) && IManagerRegistry(managerRegistry).isAdmin(msg.sender)),
+            msg.sender == owner() || IManagerRegistry(managerRegistry).isAdmin(msg.sender),
             ErrorsLib.UNAUTHORIZED
         );
         Id marketId = marketParams.id();
@@ -575,8 +575,18 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         );
     }
 
-    /// @dev Checks if msg.sender can manage onBehalf positions (user themselves or authorized address).
+    /// @dev Checks if msg.sender can manage onBehalf positions: the user themselves or an authorized address.
+    /// A superseded address is managed only by its recovery address, and only while that one is not frozen;
+    /// a frozen address by no one. Compromise is checked first because assigning a recovery address lifts the old
+    /// address's freeze. Relies on the registry invariant that a superseded address is never its own recipient.
+    /// Reverts until managerRegistry is set.
     function _isSenderAuthorized(address onBehalf) internal view returns (bool) {
+        IManagerRegistry registry = IManagerRegistry(managerRegistry);
+        if (registry.isCompromised(onBehalf)) {
+            address recipient = registry.recipientOf(onBehalf);
+            return msg.sender == recipient && !registry.isFrozen(recipient);
+        }
+        if (registry.isFrozen(onBehalf)) return false;
         return msg.sender == onBehalf || isAuthorized[onBehalf][msg.sender];
     }
 

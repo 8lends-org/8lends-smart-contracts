@@ -3,7 +3,7 @@ import { ethers, upgrades } from "hardhat";
 import { loadFixture, time } from "@nomicfoundation/hardhat-network-helpers";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { parseUnits } from "ethers";
-import { FixedRateIrm, Lending8, MockOracle, USDC, WBTC } from "../../typechain-types";
+import { FixedRateIrm, Lending8, ManagerRegistry, MockOracle, USDC, WBTC } from "../../typechain-types";
 
 const WAD = 10n ** 18n;
 const PRICE_DECIMALS = 8;
@@ -33,6 +33,7 @@ function buildMarketId(mp: MarketParams): string {
 
 async function deployLending8Fixture(): Promise<{
   lending8: Lending8;
+  registry: ManagerRegistry;
   fixedRateIrm: FixedRateIrm;
   oracle: MockOracle;
   usdc: USDC;
@@ -72,6 +73,11 @@ async function deployLending8Fixture(): Promise<{
   );
   const wbtc = await ethers.getContractAt("WBTC", await wbtcProxy.getAddress()) as WBTC;
 
+  const registry = (await upgrades.deployProxy(await ethers.getContractFactory("ManagerRegistry", owner), [], {
+    kind: "uups",
+  })) as unknown as ManagerRegistry;
+  await lending8.setManagerRegistry(await registry.getAddress());
+
   await lending8.enableIrm(await fixedRateIrm.getAddress());
   await lending8.enableLltv(LLTV_80);
   await lending8.setOracle(await oracle.getAddress());
@@ -95,6 +101,7 @@ async function deployLending8Fixture(): Promise<{
 
   return {
     lending8,
+    registry,
     fixedRateIrm,
     oracle,
     usdc,
@@ -231,14 +238,10 @@ describe("Lending8", function () {
   describe("withdrawFee", function () {
     async function feeFixture() {
       const f = await deployLending8Fixture();
-      const { lending8, usdc, wbtc, marketParams, owner, user } = f;
+      const { lending8, registry, usdc, wbtc, marketParams, user } = f;
       const [, , admin, stranger, treasury] = await ethers.getSigners();
 
-      const registry = await upgrades.deployProxy(await ethers.getContractFactory("ManagerRegistry", owner), [], {
-        kind: "uups",
-      });
-      await registry.getFunction("setAdminStatus")(admin.address, true);
-      await lending8.setManagerRegistry(await registry.getAddress());
+      await registry.setAdminStatus(admin.address, true);
       await lending8.setFeeRecipient(treasury.address);
       await lending8.setFee(marketParams, (10n * WAD) / 100n);
 
@@ -311,6 +314,153 @@ describe("Lending8", function () {
       const { lending8, user } = await loadFixture(deployLending8Fixture);
       await expect(lending8.connect(user).setManagerRegistry(user.address)).to.be.reverted;
       await expect(lending8.setManagerRegistry(ethers.ZeroAddress)).to.be.revertedWith("zero address");
+    });
+  });
+  describe("position access through the ManagerRegistry", function () {
+    // user (A) supplies 10 000 USDC, posts 0.01 WBTC (~670 USDC) and borrows 300 USDC; delegate was authorized by A
+    // before anything happened to A.
+    async function registryFixture() {
+      const f = await deployLending8Fixture();
+      const { lending8, registry, usdc, wbtc, marketParams, user } = f;
+      const [, , support, recovery, delegate, stranger] = await ethers.getSigners();
+
+      await registry.setSupportStatus(support.address, true);
+
+      await usdc.connect(user).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(user).supply(marketParams, parseUnits("10000", 6), 0n, user.address, "0x");
+      await wbtc.connect(user).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(user).supplyCollateral(marketParams, parseUnits("0.01", 8), user.address, "0x");
+      await lending8.connect(user).borrow(marketParams, parseUnits("300", 6), 0n, user.address, user.address);
+      await lending8.connect(user).setAuthorization(delegate.address, true);
+      for (const s of [delegate, recovery, stranger]) {
+        await wbtc.connect(f.owner).transfer(s.address, parseUnits("0.01", 8));
+        await wbtc.connect(s).approve(await lending8.getAddress(), ethers.MaxUint256);
+      }
+
+      return { ...f, support, recovery, delegate, stranger, marketId: buildMarketId(marketParams) };
+    }
+
+    type Ctx = Awaited<ReturnType<typeof registryFixture>>;
+    const ONE_USDC = parseUnits("1", 6);
+    const SMALL_WBTC = parseUnits("0.0001", 8);
+
+    // The calls gated by authorization, each acting on A's position and paying the caller.
+    function gated(ctx: Ctx, caller: HardhatEthersSigner) {
+      const { lending8, marketParams, user } = ctx;
+      const l = lending8.connect(caller);
+      return {
+        withdraw: () => l.withdraw(marketParams, ONE_USDC, 0n, user.address, caller.address),
+        borrow: () => l.borrow(marketParams, ONE_USDC, 0n, user.address, caller.address),
+        withdrawCollateral: () => l.withdrawCollateral(marketParams, SMALL_WBTC, user.address, caller.address),
+        // Collateral comes from the caller, the loan is charged to A.
+        supplyCollateralAndBorrowLoan: () =>
+          l.supplyCollateralAndBorrowLoan(marketParams, SMALL_WBTC, ONE_USDC, 0n, user.address, caller.address, "0x"),
+      };
+    }
+
+    async function expectAll(ctx: Ctx, caller: HardhatEthersSigner, allowed: boolean) {
+      for (const [name, call] of Object.entries(gated(ctx, caller))) {
+        if (allowed) await expect(call(), name).not.to.be.reverted;
+        else await expect(call(), name).to.be.revertedWith("unauthorized");
+      }
+    }
+
+    it("nothing flagged: owner and delegate act as before", async function () {
+      const ctx = await loadFixture(registryFixture);
+      await expectAll(ctx, ctx.user, true);
+      await expectAll(ctx, ctx.delegate, true);
+      await expectAll(ctx, ctx.stranger, false);
+    });
+
+    it("frozen by support: refused to the owner and the delegate", async function () {
+      const ctx = await loadFixture(registryFixture);
+      await ctx.registry.connect(ctx.support).freeze(ctx.user.address);
+      await expectAll(ctx, ctx.user, false);
+      await expectAll(ctx, ctx.delegate, false);
+    });
+
+    it("frozen by the user themself: refused as well", async function () {
+      const ctx = await loadFixture(registryFixture);
+      await ctx.registry.connect(ctx.user).freeze(ctx.user.address);
+      await expectAll(ctx, ctx.user, false);
+      await expectAll(ctx, ctx.delegate, false);
+    });
+
+    it("recovery address assigned: only it manages the position, from the same transaction on", async function () {
+      const ctx = await loadFixture(registryFixture);
+      const { registry, support, user, recovery, delegate, stranger } = ctx;
+      await registry.connect(support).freeze(user.address);
+      await registry.setInvestorClaimAddress(user.address, recovery.address);
+
+      await expectAll(ctx, user, false);
+      await expectAll(ctx, delegate, false);
+      await expectAll(ctx, stranger, false);
+      await expectAll(ctx, recovery, true);
+    });
+
+    it("recovery address withdraws the whole supply by shares", async function () {
+      const ctx = await loadFixture(registryFixture);
+      const { lending8, registry, usdc, marketParams, owner, user, recovery, marketId } = ctx;
+      await registry.setInvestorClaimAddress(user.address, recovery.address);
+      // A's own loan is drawn from this supply; clear it so the whole supply is free.
+      const debtShares = (await lending8.position(marketId, user.address)).borrowShares;
+      await usdc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(owner).repay(marketParams, 0n, debtShares, user.address, "0x");
+
+      const shares = (await lending8.position(marketId, user.address)).supplyShares;
+      const before = await usdc.balanceOf(recovery.address);
+      await lending8.connect(recovery).withdraw(marketParams, 0n, shares, user.address, recovery.address);
+
+      expect((await lending8.position(marketId, user.address)).supplyShares).to.equal(0n);
+      expect(await usdc.balanceOf(recovery.address)).to.be.gt(before + parseUnits("9999", 6));
+    });
+
+    it("a frozen recovery address is refused too", async function () {
+      const ctx = await loadFixture(registryFixture);
+      const { registry, support, user, recovery } = ctx;
+      await registry.setInvestorClaimAddress(user.address, recovery.address);
+      await registry.connect(support).freeze(recovery.address);
+      await expectAll(ctx, recovery, false);
+    });
+
+    it("supply, supplyCollateral and repay on behalf of a frozen address pass from anyone", async function () {
+      const ctx = await loadFixture(registryFixture);
+      const { lending8, registry, support, usdc, wbtc, marketParams, owner, user } = ctx;
+      await registry.connect(support).freeze(user.address);
+
+      await usdc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await wbtc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(owner).supply(marketParams, ONE_USDC, 0n, user.address, "0x");
+      await lending8.connect(owner).supplyCollateral(marketParams, SMALL_WBTC, user.address, "0x");
+      await lending8.connect(owner).repay(marketParams, ONE_USDC, 0n, user.address, "0x");
+    });
+
+    for (const flag of ["frozen", "superseded"] as const) {
+      it(`a ${flag} borrower can still be liquidated`, async function () {
+        const ctx = await loadFixture(registryFixture);
+        const { lending8, registry, support, oracle, usdc, wbtc, marketParams, owner, user, recovery } = ctx;
+        if (flag === "frozen") await registry.connect(support).freeze(user.address);
+        else await registry.setInvestorClaimAddress(user.address, recovery.address);
+
+        // 0.01 WBTC at 30 000 USD is 300 USDC of collateral against 300 USDC of debt: far past the 80% LLTV.
+        await oracle.setPrice(await wbtc.getAddress(), 30_000n * 10n ** BigInt(PRICE_DECIMALS));
+        await usdc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+        await expect(lending8.connect(owner).liquidate(marketParams, user.address, SMALL_WBTC, 0n, "0x")).not.to.be
+          .reverted;
+      });
+    }
+
+    it("without a registry the gated calls revert", async function () {
+      const { lending8, usdc, marketParams, user } = await loadFixture(deployLending8Fixture);
+      await usdc.connect(user).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await lending8.connect(user).supply(marketParams, parseUnits("100", 6), 0n, user.address, "0x");
+
+      // Slot 10 is managerRegistry; zeroing it gives the state of a proxy whose registry was never set.
+      const slot = ethers.toBeHex(10, 32);
+      await ethers.provider.send("hardhat_setStorageAt", [await lending8.getAddress(), slot, ethers.ZeroHash]);
+      expect(await lending8.managerRegistry()).to.equal(ethers.ZeroAddress);
+      await expect(lending8.connect(user).withdraw(marketParams, ONE_USDC, 0n, user.address, user.address)).to.be
+        .reverted;
     });
   });
 });
