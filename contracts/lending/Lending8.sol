@@ -457,7 +457,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         _accrueInterest(marketParams, marketId);
 
         {
-            uint256 collateralPrice = _getCollateralPrice(marketParams);
+            uint256 collateralPrice = _getCollateralPrice(marketParams, true);
 
             require(!_isHealthy(marketParams, marketId, borrower, collateralPrice), ErrorsLib.HEALTHY_POSITION);
 
@@ -638,20 +638,23 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     function _isHealthy(MarketParams memory marketParams, Id marketId, address borrower) internal view returns (bool) {
         if (position[marketId][borrower].borrowShares == 0) return true;
 
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
 
         return _isHealthy(marketParams, marketId, borrower, collateralPrice);
     }
 
     /// @dev Returns price of 1 raw collateral token in raw loan token units, scaled by 1e36.
     /// @dev Oracle prices are in priceDecimals (e.g. 8); conversion uses token decimals.
-    function _getCollateralPrice(MarketParams memory marketParams) internal view returns (uint256) {
+    /// @dev Collateral price in loan token units, from the oracle's price range: `high` takes the optimistic side
+    /// (liquidation), otherwise the pessimistic one (borrowing, collateral withdrawal, health).
+    function _getCollateralPrice(MarketParams memory marketParams, bool high) internal view returns (uint256) {
         // Borrow, collateral withdrawal and liquidation wait out a sequencer outage; supply and repay never price.
         require(IOraclePrice(oracle).sequencerReady(), ErrorsLib.SEQUENCER_NOT_READY);
-        uint256 collateralUsd = IOraclePrice(oracle).getPrice(marketParams.collateralToken).price;
-        require(collateralUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
-        uint256 loanUsd = IOraclePrice(oracle).getPrice(marketParams.loanToken).price;
-        require(loanUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
+        (uint256 collateralLow, uint256 collateralHigh) = IOraclePrice(oracle).getPriceRange(marketParams.collateralToken);
+        (uint256 loanLow, uint256 loanHigh) = IOraclePrice(oracle).getPriceRange(marketParams.loanToken);
+        uint256 collateralUsd = high ? collateralHigh : collateralLow;
+        uint256 loanUsd = high ? loanLow : loanHigh;
+        require(collateralUsd > 0 && loanUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
         uint8 collateralDecimals = uint8(IERC20Metadata(marketParams.collateralToken).decimals());
         uint8 loanDecimals = uint8(IERC20Metadata(marketParams.loanToken).decimals());
         return (collateralUsd * ORACLE_PRICE_SCALE * (10 ** loanDecimals))
@@ -692,7 +695,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     {
         Id marketId = marketParams.id();
         require(market[marketId].lastUpdate != 0, ErrorsLib.MARKET_NOT_CREATED);
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
         maxBorrow = _maxBorrow(marketId, borrower, collateralPrice, marketParams.lltv);
         borrowed = _accruedBorrowed(marketParams, marketId, borrower);
         lltv = marketParams.lltv;
@@ -728,7 +731,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         if (borrowShares == 0) return collateral;
 
         uint256 borrowed = _accruedBorrowed(marketParams, marketId, onBehalf);
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
         uint256 minCollateral =
             borrowed.mulDivUp(ORACLE_PRICE_SCALE * WAD, collateralPrice * marketParams.lltv);
 

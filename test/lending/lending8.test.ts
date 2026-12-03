@@ -475,6 +475,31 @@ describe("Lending8", function () {
       return f;
     }
 
+    it("two collateral prices apart: borrowing uses the lower, liquidation the higher", async function () {
+      const { lending8, oracle, usdc, wbtc, marketParams, owner, user } = await loadFixture(borrowerFixture);
+      const wbtcAddr = await wbtc.getAddress();
+      // 0.01 WBTC posted, 300 USDC borrowed; at 80% LLTV the position breaks below 37 500 USD per BTC.
+      await oracle.setPrice(wbtcAddr, 40_000n * 10n ** BigInt(PRICE_DECIMALS));
+      await oracle.setSecondPrice(wbtcAddr, 36_000n * 10n ** BigInt(PRICE_DECIMALS));
+
+      // Pessimistic side: underwater, so no more borrowing and no collateral out.
+      await expect(
+        lending8.connect(user).borrow(marketParams, ONE_USDC, 0n, user.address, user.address)
+      ).to.be.revertedWith("insufficient collateral");
+      const [isHealthy] = await lending8.health(marketParams, user.address);
+      expect(isHealthy).to.equal(false);
+
+      // Optimistic side: still healthy, so it cannot be liquidated.
+      await usdc.connect(owner).approve(await lending8.getAddress(), ethers.MaxUint256);
+      await expect(
+        lending8.connect(owner).liquidate(marketParams, user.address, 100n, 0n, "0x")
+      ).to.be.revertedWith("position is healthy");
+
+      // Both sides below the line: liquidation goes through.
+      await oracle.setPrice(wbtcAddr, 36_000n * 10n ** BigInt(PRICE_DECIMALS));
+      await expect(lending8.connect(owner).liquidate(marketParams, user.address, 100n, 0n, "0x")).not.to.be.reverted;
+    });
+
     it("setOracle rejects zero", async function () {
       const { lending8 } = await loadFixture(deployLending8Fixture);
       await expect(lending8.setOracle(ethers.ZeroAddress)).to.be.revertedWith("zero address");

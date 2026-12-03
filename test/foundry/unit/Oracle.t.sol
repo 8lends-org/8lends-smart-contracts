@@ -71,30 +71,47 @@ contract TokenMock {
     }
 }
 
-/// @dev V2-shaped pair: no observe(), so the oracle falls through to getReserves.
-contract PairMock {
+/// @dev Uniswap V3 pool that reports a constant tick over any window.
+contract PoolMock {
     address public token0;
     address public token1;
-    uint112 internal r0;
-    uint112 internal r1;
+    int24 public tick;
 
-    constructor(address _token0, address _token1) {
-        (token0, token1) = (_token0, _token1);
+    constructor(address a, address b) {
+        (token0, token1) = a < b ? (a, b) : (b, a);
     }
 
-    function setReserves(uint112 _r0, uint112 _r1) external {
-        (r0, r1) = (_r0, _r1);
+    function setTick(int24 _tick) external {
+        tick = _tick;
     }
 
-    function getReserves() external view returns (uint112, uint112, uint32) {
-        return (r0, r1, uint32(block.timestamp));
+    function observe(uint32[] calldata secondsAgos) external view returns (int56[] memory cumulatives, uint160[] memory) {
+        cumulatives = new int56[](secondsAgos.length);
+        for (uint256 i; i < secondsAgos.length; i++) {
+            cumulatives[i] = int56(tick) * int56(int64(1_000_000 - uint64(secondsAgos[i])));
+        }
+        return (cumulatives, new uint160[](secondsAgos.length));
+    }
+}
+
+/// @dev V2-shaped pair: the same tokens and reserves, but no observe().
+contract V2PairMock {
+    address public token0;
+    address public token1;
+
+    constructor(address a, address b) {
+        (token0, token1) = a < b ? (a, b) : (b, a);
+    }
+
+    function getReserves() external pure returns (uint112, uint112, uint32) {
+        return (1e18, 110e6, 0);
     }
 }
 
 contract OracleTest is Test {
     Oracle oracle;
     FeedMock feed;
-    PairMock pair;
+    PoolMock pool;
     TokenMock token; // 18 decimals
     TokenMock usd; // 6 decimals
 
@@ -108,8 +125,7 @@ contract OracleTest is Test {
         token = new TokenMock(18);
         usd = new TokenMock(6);
         feed = new FeedMock();
-        pair = new PairMock(address(token), address(usd));
-        oracle.setTwapWindowSeconds(0);
+        pool = new PoolMock(address(token), address(usd));
     }
 
     function _chainlink(int256 price8, uint256 age) internal {
@@ -117,9 +133,12 @@ contract OracleTest is Test {
         oracle.setChainlinkFeed(address(token), address(feed));
     }
 
+    /// @dev USD per token as a pool tick: log base 1.0001 of the raw usd/token ratio (1e-12 scale), signed by
+    /// which of the two is token0. 103 USD and 110 USD are the only prices the tests need.
     function _uniswap(uint256 priceUsd6) internal {
-        pair.setReserves(1e18, uint112(priceUsd6));
-        oracle.setUniswapPool(address(token), address(pair));
+        int24 t = priceUsd6 == 103e6 ? int24(-229_974) : int24(-229_317);
+        pool.setTick(address(token) < address(usd) ? t : -t);
+        oracle.setUniswapPool(address(token), address(pool));
     }
 
     function _price() internal view returns (uint256 price, Oracle.PriceSource source) {
@@ -154,7 +173,7 @@ contract OracleTest is Test {
         _chainlink(100e8, 2 * DAY);
         _uniswap(110e6);
         (uint256 price, Oracle.PriceSource source) = _price();
-        assertEq(price, 110e8);
+        assertApproxEqRel(price, 110e8, 1e14);
         assertEq(uint8(source), uint8(Oracle.PriceSource.Uniswap));
     }
 
@@ -175,11 +194,59 @@ contract OracleTest is Test {
         assertEq(price, 0);
     }
 
+    function _range() internal view returns (uint256 low, uint256 high) {
+        return oracle.getPriceRange(address(token));
+    }
+
+    function test_range_twoFreshSourcesApart_spansBoth() public {
+        _chainlink(100e8, 60);
+        _uniswap(110e6);
+        (uint256 low, uint256 high) = _range();
+        assertEq(low, 100e8);
+        assertApproxEqRel(high, 110e8, 1e14);
+    }
+
+    function test_range_staleChainlink_isLeftOut() public {
+        _chainlink(100e8, 2 * DAY);
+        _uniswap(110e6);
+        (uint256 low, uint256 high) = _range();
+        assertApproxEqRel(low, 110e8, 1e14);
+        assertEq(high, low);
+    }
+
+    function test_range_oneSource_collapses() public {
+        _chainlink(100e8, 60);
+        (uint256 low, uint256 high) = _range();
+        assertEq(low, 100e8);
+        assertEq(high, 100e8);
+    }
+
+    function test_range_noFreshSource_isZero() public {
+        _chainlink(100e8, 2 * DAY);
+        (uint256 low, uint256 high) = _range();
+        assertEq(low, 0);
+        assertEq(high, 0);
+    }
+
+    function test_v2Pair_givesNoUniswapPrice() public {
+        _chainlink(100e8, 2 * DAY);
+        oracle.setUniswapPool(address(token), address(new V2PairMock(address(token), address(usd))));
+        (uint256 price,) = _price();
+        assertEq(price, 0);
+    }
+
+    function test_poolOfOtherTokens_givesNoUniswapPrice() public {
+        _chainlink(100e8, 2 * DAY);
+        oracle.setUniswapPool(address(token), address(new PoolMock(address(usd), address(new TokenMock(18)))));
+        (uint256 price,) = _price();
+        assertEq(price, 0);
+    }
+
     function test_setUniswapPool_rejectsAddressWithoutCode() public {
         vm.expectRevert("Oracle: pool has no code");
         oracle.setUniswapPool(address(token), address(1));
 
-        oracle.setUniswapPool(address(token), address(pair));
+        oracle.setUniswapPool(address(token), address(pool));
         oracle.setUniswapPool(address(token), address(0));
         assertEq(oracle.uniswapPools(address(token)), address(0));
     }

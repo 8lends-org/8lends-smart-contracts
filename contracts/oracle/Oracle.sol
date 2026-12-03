@@ -7,11 +7,10 @@ import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import "../interfaces/external/IAggregatorV3Interface.sol";
 import "../interfaces/external/IUniswapV3Pool.sol";
-import "../interfaces/external/IUniswapV2Pair.sol";
 import "./lib/TickMath.sol";
 import "./lib/FullMath.sol";
 
-/// @title Oracle: USD price from Chainlink, else Uniswap V3 TWAP / Uniswap V2
+/// @title Oracle: USD price from Chainlink, else Uniswap V3 TWAP
 /// @notice getPrice(token): Chainlink while its answer is within the token's max age, else Uniswap.
 /// Pyth is not read; its storage is kept for upgrade safety.
 /// @author 8lends team
@@ -41,6 +40,8 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     mapping(address => address) public chainlinkFeeds;
     mapping(address => bytes32) public pythPriceIds;
+    /// @notice Only Uniswap V3 pools: the price is their TWAP, which a flash loan cannot move within one transaction.
+    /// Anything else, a V2 pair included, reads as no price.
     mapping(address => address) public uniswapPools;
     uint256 public twapWindowSeconds;
     /// @dev Max allowed deviation between sources, in percent (e.g. 5 = 5%).
@@ -178,12 +179,7 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     function getPrice(address _token) external view returns (PriceResult memory result) {
         (result.chainLinkPrice, result.chainLinkUpdatedAt) = _getChainlinkPriceAndTime(_token);
         result.uniswapPrice = _getUniswapTwapPrice(_token);
-        uint256 maxAge = chainLinkMaxAgeOf[_token];
-        if (maxAge == 0) maxAge = chainLinkMaxAgeSec;
-        // A timestamp ahead of the block is not stale: accept it rather than underflow.
-        bool chainLinkFresh = result.chainLinkPrice > 0 && result.chainLinkUpdatedAt > 0
-            && (result.chainLinkUpdatedAt >= block.timestamp || block.timestamp - result.chainLinkUpdatedAt <= maxAge);
-        if (chainLinkFresh) {
+        if (_isChainLinkFresh(_token, result.chainLinkPrice, result.chainLinkUpdatedAt)) {
             if (result.uniswapPrice == 0 || _isWithinDeviation(result.chainLinkPrice, result.uniswapPrice)) {
                 result.price = result.chainLinkPrice;
                 result.priceSource = PriceSource.ChainLink;
@@ -195,6 +191,28 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
             result.priceSource = PriceSource.Uniswap;
         }
         return result;
+    }
+
+    /// @notice Lowest and highest price among fresh sources (priceDecimals); (0, 0) when none is fresh.
+    /// Unlike getPrice, sources that disagree do not cancel each other: the caller takes the side that is safe for
+    /// its action, so a gap between sources never stops it.
+    function getPriceRange(address _token) external view returns (uint256 low, uint256 high) {
+        (uint256 chainLinkPrice, uint256 updatedAt) = _getChainlinkPriceAndTime(_token);
+        if (_isChainLinkFresh(_token, chainLinkPrice, updatedAt)) (low, high) = (chainLinkPrice, chainLinkPrice);
+        uint256 uniswapPrice = _getUniswapTwapPrice(_token);
+        if (uniswapPrice > 0) {
+            if (low == 0 || uniswapPrice < low) low = uniswapPrice;
+            if (uniswapPrice > high) high = uniswapPrice;
+        }
+    }
+
+    function _isChainLinkFresh(address _token, uint256 _price, uint256 _updatedAt) internal view returns (bool) {
+        if (_price == 0 || _updatedAt == 0) return false;
+        // A timestamp ahead of the block is not stale: accept it rather than underflow.
+        if (_updatedAt >= block.timestamp) return true;
+        uint256 maxAge = chainLinkMaxAgeOf[_token];
+        if (maxAge == 0) maxAge = chainLinkMaxAgeSec;
+        return block.timestamp - _updatedAt <= maxAge;
     }
 
     /// @dev Price and updatedAt from Chainlink (8 decimals); (0, 0) if not set or error.
@@ -216,50 +234,24 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         }
     }
 
-    /// @dev Price from Uniswap: try V3 TWAP first; on error treat pool as V2 and use getReserves (priceDecimals).
+    /// @dev Uniswap V3 TWAP over twapWindowSeconds (priceDecimals); 0 when no pool is set, the window is zero or the
+    /// pool cannot be consulted or does not hold the token. Never a spot price.
     function _getUniswapTwapPrice(address _token) internal view returns (uint256) {
         address poolAddr = uniswapPools[_token];
-        if (poolAddr == address(0)) return 0;
-        if (twapWindowSeconds > 0) {
-            try IUniswapV3Pool(poolAddr).token0() returns (address token0) {
-                address token1 = IUniswapV3Pool(poolAddr).token1();
-                address baseToken = _token == token0 ? token0 : token1;
-                address quoteToken = _token == token0 ? token1 : token0;
-                uint8 baseDecimals = IERC20Metadata(baseToken).decimals();
-                uint128 baseAmount = uint128(10 ** baseDecimals);
-                (int24 arithmeticMeanTick, bool consultOk) = _consultV3Pool(poolAddr, uint32(twapWindowSeconds));
-                if (!consultOk) return _getUniswapV2Price(_token, poolAddr);
-                uint256 quoteAmount = _getQuoteAtTick(arithmeticMeanTick, baseAmount, baseToken, quoteToken);
-                if (quoteAmount == 0) return _getUniswapV2Price(_token, poolAddr);
-                uint8 quoteDecimals = IERC20Metadata(quoteToken).decimals();
-                return _toDecimals(quoteAmount, quoteDecimals, priceDecimals);
-            } catch {
-                return _getUniswapV2Price(_token, poolAddr);
-            }
-        }
-        return _getUniswapV2Price(_token, poolAddr);
-    }
-
-    /// @dev Price from Uniswap V2 pair: getReserves, compare _token with token0 to get price in quote token (priceDecimals).
-    function _getUniswapV2Price(address _token, address _poolAddr) internal view returns (uint256) {
-        try IUniswapV2Pair(_poolAddr).getReserves() returns (uint112 reserve0, uint112 reserve1, uint32) {
-            address token0 = IUniswapV2Pair(_poolAddr).token0();
-            address token1 = IUniswapV2Pair(_poolAddr).token1();
-            uint8 baseDecimals = IERC20Metadata(_token).decimals();
-            uint256 quoteAmountWei;
-            uint8 quoteDecimals;
-            if (_token == token0) {
-                if (reserve0 == 0) return 0;
-                quoteAmountWei = (uint256(reserve1) * (10 ** baseDecimals)) / uint256(reserve0);
-                quoteDecimals = IERC20Metadata(token1).decimals();
-            } else if (_token == token1) {
-                if (reserve1 == 0) return 0;
-                quoteAmountWei = (uint256(reserve0) * (10 ** baseDecimals)) / uint256(reserve1);
-                quoteDecimals = IERC20Metadata(token0).decimals();
-            } else {
-                return 0;
-            }
-            return _toDecimals(quoteAmountWei, quoteDecimals, priceDecimals);
+        if (poolAddr == address(0) || twapWindowSeconds == 0) return 0;
+        try IUniswapV3Pool(poolAddr).token0() returns (address token0) {
+            address token1 = IUniswapV3Pool(poolAddr).token1();
+            if (_token != token0 && _token != token1) return 0;
+            address baseToken = _token;
+            address quoteToken = _token == token0 ? token1 : token0;
+            uint8 baseDecimals = IERC20Metadata(baseToken).decimals();
+            uint128 baseAmount = uint128(10 ** baseDecimals);
+            (int24 arithmeticMeanTick, bool consultOk) = _consultV3Pool(poolAddr, uint32(twapWindowSeconds));
+            if (!consultOk) return 0;
+            uint256 quoteAmount = _getQuoteAtTick(arithmeticMeanTick, baseAmount, baseToken, quoteToken);
+            if (quoteAmount == 0) return 0;
+            uint8 quoteDecimals = IERC20Metadata(quoteToken).decimals();
+            return _toDecimals(quoteAmount, quoteDecimals, priceDecimals);
         } catch {
             return 0;
         }

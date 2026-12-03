@@ -71,6 +71,10 @@ contract MockOracle {
     function sequencerReady() external pure returns (bool) {
         return true;
     }
+
+    function getPriceRange(address token) external view returns (uint256, uint256) {
+        return (priceOf[token], priceOf[token]);
+    }
 }
 
 /// @notice Factory mock returning a configured pair address for a token couple.
