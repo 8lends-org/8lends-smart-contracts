@@ -126,6 +126,7 @@ contract OracleTest is Test {
         usd = new TokenMock(6);
         feed = new FeedMock();
         pool = new PoolMock(address(token), address(usd));
+        oracle.setUsdc(address(usd));
     }
 
     function _chainlink(int256 price8, uint256 age) internal {
@@ -235,9 +236,42 @@ contract OracleTest is Test {
         assertEq(price, 0);
     }
 
-    function test_poolOfOtherTokens_givesNoUniswapPrice() public {
+    /// @dev Uniswap orders a pool's tokens by address, so USDC is token0 or token1 depending on the other token.
+    function test_usdcAsEitherPoolToken_givesUsdPrice() public {
+        address[2] memory usdcAt = [address(0x1000), address(type(uint160).max - 0x1000)];
+        for (uint256 i; i < 2; i++) {
+            vm.etch(usdcAt[i], address(usd).code);
+            oracle.setUsdc(usdcAt[i]);
+            PoolMock p = new PoolMock(address(token), usdcAt[i]);
+            p.setTick(address(token) < usdcAt[i] ? int24(-229_317) : int24(229_317));
+            oracle.setUniswapPool(address(token), address(p));
+            (uint256 price, Oracle.PriceSource source) = _price();
+            assertApproxEqRel(price, 110e8, 1e14);
+            assertEq(uint8(source), uint8(Oracle.PriceSource.Uniswap));
+        }
+    }
+
+    function test_setUniswapPool_rejectsPoolNotAgainstUsdc() public {
+        TokenMock weth = new TokenMock(18);
+        PoolMock tokenWeth = new PoolMock(address(token), address(weth));
+        PoolMock usdWeth = new PoolMock(address(usd), address(weth));
+
+        vm.expectRevert("Oracle: pool is not token/USDC");
+        oracle.setUniswapPool(address(token), address(tokenWeth));
+        vm.expectRevert("Oracle: pool is not token/USDC");
+        oracle.setUniswapPool(address(token), address(usdWeth));
+    }
+
+    function test_setUniswapPool_needsUsdc() public {
+        oracle.setUsdc(address(0));
+        vm.expectRevert("Oracle: USDC not set");
+        oracle.setUniswapPool(address(token), address(pool));
+    }
+
+    function test_changedUsdc_poolGivesNoPrice() public {
         _chainlink(100e8, 2 * DAY);
-        oracle.setUniswapPool(address(token), address(new PoolMock(address(usd), address(new TokenMock(18)))));
+        _uniswap(110e6);
+        oracle.setUsdc(address(new TokenMock(6)));
         (uint256 price,) = _price();
         assertEq(price, 0);
     }

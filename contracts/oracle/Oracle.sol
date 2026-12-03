@@ -50,6 +50,8 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     mapping(address => uint256) public chainLinkMaxAgeOf;
     /// @notice Chainlink L2 sequencer uptime feed; zero means no sequencer to watch.
     address public sequencerUptimeFeed;
+    /// @notice The dollar stablecoin a Uniswap pool must quote in: the pool's price in it is taken as USD.
+    address public usdc;
 
     /// @notice After the sequencer comes back, prices are not trusted for solvency for as long as it was down,
     /// but at least MIN_SEQUENCER_GRACE and at most MAX_SEQUENCER_GRACE.
@@ -64,6 +66,7 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     event MaxPriceChangePercentSet(uint256 percent);
     event ChainLinkMaxAgeOfSet(address indexed token, uint256 sec);
     event SequencerUptimeFeedSet(address feed);
+    event UsdcSet(address token);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -83,12 +86,27 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    /// @notice Zero removes the pool. A non-zero address must hold code: reading one without code would revert
-    /// getPrice for the token, live Chainlink included.
+    /// @notice Zero removes the pool. A non-zero pool must pair the token with usdc.
     function setUniswapPool(address _token, address _pool) external onlyOwner {
-        require(_pool == address(0) || _pool.code.length > 0, "Oracle: pool has no code");
+        if (_pool != address(0)) {
+            require(_pool.code.length > 0, "Oracle: pool has no code");
+            address quote = usdc;
+            require(quote != address(0), "Oracle: USDC not set");
+            address token0 = IUniswapV3Pool(_pool).token0();
+            address token1 = IUniswapV3Pool(_pool).token1();
+            require(
+                (token0 == _token && token1 == quote) || (token0 == quote && token1 == _token),
+                "Oracle: pool is not token/USDC"
+            );
+        }
         uniswapPools[_token] = _pool;
         emit UniswapPoolSet(_token, _pool);
+    }
+
+    /// @notice Pools set earlier against another token read as no price once this changes.
+    function setUsdc(address _usdc) external onlyOwner {
+        usdc = _usdc;
+        emit UsdcSet(_usdc);
     }
 
     function setTwapWindowSeconds(uint256 _sec) external onlyOwner {
@@ -234,16 +252,16 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         }
     }
 
-    /// @dev Uniswap V3 TWAP over twapWindowSeconds (priceDecimals); 0 when no pool is set, the window is zero or the
-    /// pool cannot be consulted or does not hold the token. Never a spot price.
+    /// @dev Uniswap V3 TWAP over twapWindowSeconds (priceDecimals); 0 when no pool is set, the window is zero, the
+    /// pool is not token/usdc or cannot be consulted. Never a spot price.
     function _getUniswapTwapPrice(address _token) internal view returns (uint256) {
         address poolAddr = uniswapPools[_token];
         if (poolAddr == address(0) || twapWindowSeconds == 0) return 0;
         try IUniswapV3Pool(poolAddr).token0() returns (address token0) {
             address token1 = IUniswapV3Pool(poolAddr).token1();
-            if (_token != token0 && _token != token1) return 0;
-            address baseToken = _token;
             address quoteToken = _token == token0 ? token1 : token0;
+            if ((_token != token0 && _token != token1) || quoteToken != usdc) return 0;
+            address baseToken = _token;
             uint8 baseDecimals = IERC20Metadata(baseToken).decimals();
             uint128 baseAmount = uint128(10 ** baseDecimals);
             (int24 arithmeticMeanTick, bool consultOk) = _consultV3Pool(poolAddr, uint32(twapWindowSeconds));

@@ -163,6 +163,7 @@ describe("Oracle", function () {
     const token = config.tokens.cbBTC;
     const poolBtcUsdc = await getBestV3Pool(ethers.provider, token, config.tokens.USDC);
     await oracle.setChainlinkFeed(token, config.chainlink.CHAINLINK_BTC_USD);
+    await oracle.setUsdc(config.tokens.USDC);
     await oracle.setUniswapPool(token, poolBtcUsdc);
     const result = await oracle.getPrice(token);
     return { oracle, result };
