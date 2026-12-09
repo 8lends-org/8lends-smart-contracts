@@ -17,6 +17,7 @@ contract VaultTest is Setup {
     address public holder;
     address public holder2;
     address public custodian;
+    address public lostWallet;
 
     uint256 public constant SHELVED = 2_000_000e18;
     uint256 public constant IN_WALLETS = 2_000e18;
@@ -51,6 +52,13 @@ contract VaultTest is Setup {
             lnds.mint(address(reserve), SHELVED);
             lnds.mint(holder, IN_WALLETS / 2);
             lnds.mint(holder2, IN_WALLETS / 2);
+
+            // The supply carries `LOST_TOKENS`, or the constant would empty the denominator.
+            lostWallet = makeAddr("lost wallet");
+            lnds.mint(lostWallet, vault.LOST_TOKENS());
+            address[] memory wallets = new address[](1);
+            wallets[0] = lostWallet;
+            vault.markLost(wallets);
         }
         vm.stopPrank();
 
@@ -1243,5 +1251,75 @@ contract VaultTest is Setup {
         vm.prank(owner);
         vm.expectRevert(Vault.NotAReserve.selector);
         vault.setReserve(makeAddr("not a reserve"));
+    }
+
+    // ── Lost wallets ──
+
+    function test_theLostTokensAreOutOfTheDenominator() public view {
+        assertEq(lnds.balanceOf(lostWallet), vault.LOST_TOKENS());
+        assertEq(lnds.totalSupply(), SHELVED + IN_WALLETS + vault.LOST_TOKENS());
+        assertEq(vault.denominator(), IN_WALLETS, "the lost balance does not dilute the floor");
+        assertEq(vault.floor(), FLOOR);
+    }
+
+    function test_whatArrivesOnALostWalletStaysInTheDenominator() public {
+        vm.prank(owner);
+        lnds.mint(lostWallet, 50e18);
+
+        assertEq(vault.denominator(), IN_WALLETS + 50e18, "the constant, not the balance");
+    }
+
+    function test_theLostWalletCannotSellWhatItHolds() public {
+        vm.startPrank(lostWallet);
+        lnds.approve(address(vault), 100e18);
+        vm.expectRevert(Vault.AccountLost.selector);
+        vault.sell(100e18, 0);
+        vm.stopPrank();
+    }
+
+    function test_theLostWalletCannotSellThroughFundraise() public {
+        vm.prank(lostWallet);
+        lnds.approve(address(vault), 100e18);
+
+        vm.prank(address(fundraise));
+        vm.expectRevert(Vault.AccountLost.selector);
+        vault.sellFor(lostWallet, 100e18, 0);
+    }
+
+    function test_onlyTheOwnerMarksLostWallets() public {
+        address[] memory wallets = new address[](1);
+        wallets[0] = holder;
+
+        vm.prank(attacker);
+        vm.expectRevert();
+        vault.markLost(wallets);
+    }
+
+    function test_markingLostEmitsOncePerWallet() public {
+        address[] memory wallets = new address[](3);
+        wallets[0] = holder;
+        wallets[1] = holder2;
+        wallets[2] = holder;
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit Vault.MarkedLost(holder);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit Vault.MarkedLost(holder2);
+
+        vm.recordLogs();
+        vm.prank(owner);
+        vault.markLost(wallets);
+        assertEq(vm.getRecordedLogs().length, 2, "a repeat is skipped");
+
+        assertTrue(vault.isLost(holder));
+        assertTrue(vault.isLost(holder2));
+    }
+
+    function test_markingTheZeroAddressReverts() public {
+        address[] memory wallets = new address[](1);
+
+        vm.prank(owner);
+        vm.expectRevert(Vault.ZeroAddress.selector);
+        vault.markLost(wallets);
     }
 }

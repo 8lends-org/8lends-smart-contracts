@@ -14,9 +14,10 @@ import "../interfaces/protocol/IManagerRegistry.sol";
  * @title Vault
  * @notice Holds the USDC that backs 8LNDS, publishes the floor and buys tokens back at it.
  * @dev `floor = backing / denominator`, the denominator being the supply minus what the reserve
- *      addresses hold. `backing` is kept on the books: it grows only through `contribute` and
- *      falls only by payouts to holders, so a plain USDC transfer never raises the floor. What is
- *      out with the custodian is derived as `backing + queuedLiabilities - balance`.
+ *      addresses hold and minus `LOST_TOKENS`, which sit on wallets we can no longer reach.
+ *      `backing` is kept on the books: it grows only through `contribute` and falls only by
+ *      payouts to holders, so a plain USDC transfer never raises the floor. What is out with the
+ *      custodian is derived as `backing + queuedLiabilities - balance`.
  */
 contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
@@ -49,6 +50,16 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @notice What a token past the window is paid, as a share of the floor. Part of the public
     ///         promise, so it is not a parameter.
     uint256 public constant DISCOUNT_PRICE = 950_000;
+
+    /// @notice 8LNDS on our own wallets whose keys are lost, as it stood when the list was taken.
+    ///         Left out of the denominator, the wallets themselves are marked in `isLost`.
+    /// @dev A constant rather than a loop over the wallets: the floor is read on every sale.
+    ///      It rests on nothing leaving those wallets, so it is valid only while
+    ///      `Token.buyingEnabled` is off: 8LNDS then moves only to a pool, and the ways out through
+    ///      this contract (`sell`, `sellFor`) refuse a lost wallet.
+    ///      Never above what the wallets hold: too high overstates the floor, too low only
+    ///      understates it. What arrives on them later stays in the denominator, on the safe side.
+    uint256 public constant LOST_TOKENS = 15_008_996e18;
 
     IERC20 public token;
     IERC20 public usdc;
@@ -107,6 +118,10 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     address public fundraise;
 
+    /// @notice Our own wallets whose keys are lost. They neither sell back nor buy from `Seller`.
+    /// @dev Only ever added to, since their balance sits in `LOST_TOKENS`.
+    mapping(address => bool) public isLost;
+
     event Bought(address indexed seller, uint256 tokenAmount, uint256 usdcAmount, uint256 floor);
     event Contributed(address indexed from, uint256 amount);
     event FundsPlaced(address indexed custodian, uint256 amount, uint256 placedCost);
@@ -115,6 +130,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     event CustodianSet(address indexed custodian);
     event ReserveStatusSet(address indexed reserve, bool status);
     event ReserveSet(address indexed reserve);
+    event MarkedLost(address indexed wallet);
     /// @notice The part of a buyback the free balance could not cover. `tokenAmount` is the whole
     ///         sale's, the part paid on the spot is in the `Bought` beside it.
     event Queued(
@@ -133,6 +149,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     error NotFundraise();
     error AccountFrozen();
     error AccountCompromised();
+    error AccountLost();
     error NotAReserve();
     error ReserveInUse();
     error BelowMinimum(uint256 offered, uint256 minimum);
@@ -174,7 +191,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     function denominator() public view returns (uint256) {
         uint256 supply = token.totalSupply();
-        uint256 shelved;
+        uint256 shelved = LOST_TOKENS;
 
         uint256 count = _reserves.length;
         for (uint256 i; i < count; ) {
@@ -407,6 +424,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     function _checkSeller(address _holder) private view {
         // Reserve addresses are outside the denominator, so they do not sell back.
         if (isReserve[_holder]) revert NotAHolder();
+        // Outside the denominator too, through `LOST_TOKENS`.
+        if (isLost[_holder]) revert AccountLost();
         // A frozen wallet, or one support has replaced, is taken to be in someone else's hands.
         if (managerRegistry.isFrozen(_holder)) revert AccountFrozen();
         if (managerRegistry.isCompromised(_holder)) revert AccountCompromised();
@@ -578,6 +597,24 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
 
     function reserves() external view returns (address[] memory) {
         return _reserves;
+    }
+
+    // ── Lost wallets ──
+
+    /// @notice There is no way back: see `isLost`. A wallet already on the list is skipped.
+    function markLost(address[] calldata _wallets) external onlyOwner {
+        uint256 count = _wallets.length;
+        for (uint256 i; i < count; ) {
+            address wallet = _wallets[i];
+            if (wallet == address(0)) revert ZeroAddress();
+            if (!isLost[wallet]) {
+                isLost[wallet] = true;
+                emit MarkedLost(wallet);
+            }
+            unchecked {
+                ++i;
+            }
+        }
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}

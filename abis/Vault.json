@@ -15,6 +15,11 @@
     "type": "error"
   },
   {
+    "inputs": [],
+    "name": "AccountLost",
+    "type": "error"
+  },
+  {
     "inputs": [
       {
         "internalType": "address",
@@ -367,6 +372,19 @@
       {
         "indexed": true,
         "internalType": "address",
+        "name": "wallet",
+        "type": "address"
+      }
+    ],
+    "name": "MarkedLost",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
         "name": "previousOwner",
         "type": "address"
       },
@@ -522,6 +540,19 @@
   {
     "inputs": [],
     "name": "DISCOUNT_PRICE",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "LOST_TOKENS",
     "outputs": [
       {
         "internalType": "uint256",
@@ -782,6 +813,25 @@
         "type": "address"
       }
     ],
+    "name": "isLost",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
     "name": "isReserve",
     "outputs": [
       {
@@ -804,6 +854,19 @@
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address[]",
+        "name": "_wallets",
+        "type": "address[]"
+      }
+    ],
+    "name": "markLost",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {

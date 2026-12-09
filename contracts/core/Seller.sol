@@ -116,6 +116,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     error MultiplierBelowFloor();
     error ShareAboveMax();
     error AccountFrozen();
+    error AccountLost();
     error AccountCompromised();
     error NotCompromised();
     error AnnualMintCapReached(uint256 requested, uint256 left);
@@ -242,6 +243,7 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         if (block.timestamp > _deadline) revert SignatureExpired();
         if (managerRegistry.isFrozen(_buyer)) revert AccountFrozen();
         if (managerRegistry.isCompromised(_buyer)) revert AccountCompromised();
+        if (vault.isLost(_buyer)) revert AccountLost();
 
         bytes32 structHash =
             keccak256(abi.encode(BUY_TYPEHASH, _buyer, _usdcAmount, _minTokenAmount, _authNonce, _deadline));

@@ -105,6 +105,10 @@ contract SellerTest is Setup {
         }
         seller.setVaultMarkupShare(SHARE);
 
+        // After the seller, so its mint cap stays the one these tests chose. Without them the
+        // constant would take the whole float out of the denominator.
+        _parkLostTokens();
+
         // The seller slot carries both rights the sale needs: minting, and marking the
         // buyer a pool for the length of the delivery.
         managerRegistry.setSellerAddress(address(seller));
@@ -120,6 +124,15 @@ contract SellerTest is Setup {
 
         usdc3009.mint(buyer, 1_000_000e6);
         vm.stopPrank();
+    }
+
+    /// @dev Called inside the owner's prank.
+    function _parkLostTokens() internal {
+        address lost = makeAddr("lost wallet");
+        lnds.mint(lost, vault.LOST_TOKENS());
+        address[] memory wallets = new address[](1);
+        wallets[0] = lost;
+        vault.markLost(wallets);
     }
 
     function _auth(uint256 _value, bytes32 _nonce, uint256 _validBefore) internal view returns (bytes memory) {
@@ -519,6 +532,19 @@ contract SellerTest is Setup {
         _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
     }
 
+    function test_aLostBuyerIsRefused() public {
+        address[] memory wallets = new address[](1);
+        wallets[0] = buyer;
+        vm.prank(owner);
+        vault.markLost(wallets);
+
+        uint256 deadline = _now() + 1 hours;
+        bytes32 authNonce = _nextAuthNonce();
+
+        vm.expectRevert(Seller.AccountLost.selector);
+        _submit(buyer, 25.2e6, 1_000e18, _sign(buyer, 25.2e6, 1_000e18, authNonce, deadline), authNonce, deadline);
+    }
+
     function test_aReplacedBuyerIsRefused() public {
         vm.prank(owner);
         managerRegistry.setInvestorClaimAddress(buyer, makeAddr("recovery"));
@@ -694,15 +720,20 @@ contract SellerTest is Setup {
         _buyTokens(60e18);
         assertEq(seller.mintYearStart(), opened + 3 * 365 days, "on the grid, not at the mint");
 
-        // One fresh cap for the year it landed in, not one per year that went by.
-        assertEq(seller.mintAllowance(), 40e18);
+        // One fresh cap for the year it landed in, not one per year that went by. The supply it
+        // is read from carries the lost tokens parked in `_deployStack`.
+        uint256 left = (1_000e18 + vault.LOST_TOKENS()) / 10 - 60e18;
+        assertEq(seller.mintAllowance(), left);
 
+        // A token over what is left. At this size the price rounds, so only the selector is
+        // checked; the amount the sale priced is a hair off `amount`.
+        uint256 amount = left + 1e18;
         uint256 deadline = _now() + 1 hours;
         bytes32 authNonce = _nextAuthNonce();
-        uint256 cost = _costOf(60e18);
-        bytes memory sig = _sign(buyer, cost, 60e18, authNonce, deadline);
+        uint256 cost = _costOf(amount);
+        bytes memory sig = _sign(buyer, cost, left, authNonce, deadline);
 
-        vm.expectRevert(abi.encodeWithSelector(Seller.AnnualMintCapReached.selector, 60e18, 40e18));
-        _submit(buyer, cost, 60e18, sig, authNonce, deadline);
+        vm.expectPartialRevert(Seller.AnnualMintCapReached.selector);
+        _submit(buyer, cost, left, sig, authNonce, deadline);
     }
 }
