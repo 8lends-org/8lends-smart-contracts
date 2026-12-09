@@ -47,6 +47,8 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         uint128 rewardPaid;
     }
 
+    /// @notice Filed under the head of the wallet's chain at entry. A wallet that entered before
+    ///         it was linked to an older one keeps its record under itself until `sync` moves it.
     mapping(address => Participation) public participations;
 
     event Deposited(address indexed participant, uint256 amount, uint64 start);
@@ -55,12 +57,14 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     event ParametersSet(uint128 depositAmount, uint64 term, uint32 payoutCount, uint128 rewardAmount);
     event KillSwitchSet(bool enabled);
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
+    event ParticipationMoved(address indexed from, address indexed to);
 
     error ZeroAddress();
     error NotOperator();
     error NotAllowed();
     error NotAuthorized();
     error AlreadyParticipated();
+    error AccountCompromised();
     error NotAParticipant();
     error AccountFrozen(address participant);
     error NothingToClaim();
@@ -111,9 +115,15 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         if (!managerRegistry.isOperator(msg.sender)) revert NotOperator();
         if (_participant == address(0)) revert ZeroAddress();
 
-        // A replaced wallet would otherwise read as a stranger here and take a second gift.
+        // A replaced wallet enters nothing: whatever it is owed already goes to its replacement.
+        if (managerRegistry.isCompromised(_participant)) revert AccountCompromised();
+
+        // Both places a record of this person can be: under the head, and under the wallet itself
+        // if it entered before the link and has not been synced.
         address canonical = managerRegistry.headOf(_participant);
-        if (participations[canonical].start != 0) revert AlreadyParticipated();
+        if (participations[_participant].start != 0 || participations[canonical].start != 0) {
+            revert AlreadyParticipated();
+        }
 
         uint128 amount = depositAmount;
         participations[canonical] = Participation({
@@ -147,6 +157,7 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     /// @dev The operator may press it for the gas — the participant entered without ETH. It picks
     ///      only the moment: amount and recipient both come from state.
     function claimReward(address _participant) external nonReentrant {
+        sync(_participant);
         (Participation storage p, address to) = _openClaim(_participant);
 
         uint256 reward = _vestedReward(p) - p.rewardPaid;
@@ -158,6 +169,7 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     }
 
     function claimPrincipal(address _participant) external nonReentrant {
+        sync(_participant);
         (Participation storage p, address to) = _openClaim(_participant);
 
         if (p.principalPaid || block.timestamp < uint256(p.start) + p.term) revert NothingToClaim();
@@ -169,15 +181,37 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     }
 
     function _openClaim(address _participant) private view returns (Participation storage p, address to) {
-        address canonical = managerRegistry.headOf(_participant);
-        p = participations[canonical];
+        address key = _keyOf(_participant);
+        p = participations[key];
         if (p.start == 0) revert NotAParticipant();
 
         // The recipient, not the address named: on a chain the head is the wallet that was taken,
         // and it must not be able to press anything.
-        to = managerRegistry.recipientOf(canonical);
+        to = managerRegistry.recipientOf(key);
         if (!managerRegistry.isOperator(msg.sender) && msg.sender != to) revert NotAllowed();
         if (managerRegistry.isFrozen(to)) revert AccountFrozen(to);
+    }
+
+    /// @dev The wallet's own record only where the head has none: one that entered before the link
+    ///      and has not been synced. Either key is of the same chain, so the money goes to the same
+    ///      recipient.
+    function _keyOf(address _wallet) private view returns (address) {
+        address head = managerRegistry.headOf(_wallet);
+        return participations[head].start != 0 ? head : _wallet;
+    }
+
+    /// @notice Moves a record from the wallet to the head of its chain, where every later wallet of
+    ///         the chain finds it and a second entry from any of them is refused. Anyone may call:
+    ///         the recipient is the same before and after.
+    /// @dev A head that holds a record of its own keeps it, and the wallet's stays where it is.
+    function sync(address _wallet) public {
+        address head = managerRegistry.headOf(_wallet);
+        if (head == _wallet) return;
+        if (participations[_wallet].start == 0 || participations[head].start != 0) return;
+
+        participations[head] = participations[_wallet];
+        delete participations[_wallet];
+        emit ParticipationMoved(_wallet, head);
     }
 
     /// @dev Dividing before multiplying would floor every payout to the same value and pile the
@@ -192,11 +226,11 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     // ── views ───────────────────────────────────────────────────────────────────
 
     function participated(address _participant) external view returns (bool) {
-        return participations[managerRegistry.headOf(_participant)].start != 0;
+        return participations[_keyOf(_participant)].start != 0;
     }
 
     function claimable(address _participant) external view returns (uint256 reward, uint256 principal) {
-        Participation storage p = participations[managerRegistry.headOf(_participant)];
+        Participation storage p = participations[_keyOf(_participant)];
         if (p.start == 0) return (0, 0);
         reward = _vestedReward(p) - p.rewardPaid;
         principal = (!p.principalPaid && block.timestamp >= uint256(p.start) + p.term) ? p.deposit : 0;
@@ -214,7 +248,7 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         view
         returns (uint256 dueAt, uint256 amount)
     {
-        Participation storage p = participations[managerRegistry.headOf(_participant)];
+        Participation storage p = participations[_keyOf(_participant)];
         if (p.start == 0) revert NotAParticipant();
         if (_index == 0 || _index > p.payoutCount) revert InvalidParameters();
 

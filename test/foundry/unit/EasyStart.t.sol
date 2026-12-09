@@ -6,45 +6,19 @@ import { Vm } from "forge-std/Vm.sol";
 import { ERC1967Proxy } from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import { EasyStart } from "../../../contracts/bonus/EasyStart.sol";
+import { ManagerRegistry } from "../../../contracts/core/ManagerRegistry.sol";
 import { USDC } from "../../../contracts/test-tokens/usdc.sol";
 import { TestERC20 } from "../../../contracts/test-tokens/testerc20.sol";
-
-/// @dev Stands in for ManagerRegistry: the predicates EasyStart reads.
-contract RegistryStub {
-    mapping(address => bool) public operators;
-    mapping(address => bool) public admins;
-    mapping(address => bool) public frozen;
-    mapping(address => address) public recovery;
-
-    function setOperator(address a, bool v) external { operators[a] = v; }
-    function setAdmin(address a, bool v) external { admins[a] = v; }
-    function setFrozen(address a, bool v) external { frozen[a] = v; }
-    function setRecovery(address user, address to) external { recovery[user] = to; }
-
-    mapping(address => address) public canonicalOf;
-    function setCanonical(address superseded, address head) external { canonicalOf[superseded] = head; }
-    function headOf(address u) external view returns (address) {
-        address head = canonicalOf[u];
-        return head == address(0) ? u : head;
-    }
-
-    function isOperator(address a) external view returns (bool) { return operators[a]; }
-    function isAdmin(address a) external view returns (bool) { return admins[a]; }
-    function isFrozen(address a) external view returns (bool) { return frozen[a]; }
-    function recipientOf(address u) external view returns (address) {
-        address to = recovery[u];
-        return to == address(0) ? u : to;
-    }
-}
 
 contract EasyStartTest is Test {
     EasyStart internal es;
     USDC internal usdc;
-    RegistryStub internal registry;
+    ManagerRegistry internal registry;
 
     address internal owner = address(this);
     address internal operator = makeAddr("operator");
     address internal admin = makeAddr("admin");
+    address internal support = makeAddr("support");
     address internal outsider = makeAddr("outsider");
 
     uint256 internal participantKey = 0xA11CE;
@@ -55,6 +29,9 @@ contract EasyStartTest is Test {
     uint32 internal constant COUNT = 2;
     uint128 internal constant REWARD = 4e6;
 
+    uint256 internal constant NEW_KEY = 0xB0B;
+    uint256 internal constant NEWER_KEY = 0xC0C;
+
     function setUp() public {
         participant = vm.addr(participantKey);
 
@@ -62,9 +39,12 @@ contract EasyStartTest is Test {
             address(new USDC()),
             abi.encodeCall(TestERC20.initialize, (owner, "USD Coin", "USDC", 6))
         )));
-        registry = new RegistryStub();
-        registry.setOperator(operator, true);
-        registry.setAdmin(admin, true);
+        registry = ManagerRegistry(address(new ERC1967Proxy(
+            address(new ManagerRegistry()), abi.encodeCall(ManagerRegistry.initialize, ())
+        )));
+        registry.setOperatorStatus(operator, true);
+        registry.setAdminStatus(admin, true);
+        registry.setSupportStatus(support, true);
 
         EasyStart impl = new EasyStart();
         bytes memory data = abi.encodeCall(
@@ -100,6 +80,53 @@ contract EasyStartTest is Test {
         es.deposit(participant, 0, block.timestamp + 1 hours, nonce, sig);
     }
 
+    /// @dev What support's recovery does: the payouts of `user`'s chain go to `to` from now on.
+    function _link(address user, address to) internal {
+        registry.setInvestorClaimAddress(user, to);
+    }
+
+    function _freeze(address user) internal {
+        vm.prank(support);
+        registry.freeze(user);
+    }
+
+    function _unfreeze(address user) internal {
+        vm.prank(support);
+        registry.unfreeze(user);
+    }
+
+    function _enterAs(uint256 key) internal {
+        address wallet = vm.addr(key);
+        usdc.mint(wallet, DEPOSIT);
+        bytes32 nonce = keccak256(abi.encode("enter", wallet));
+        bytes memory sig = _auth(key, wallet, DEPOSIT, nonce, block.timestamp + 1 hours);
+        vm.prank(operator);
+        es.deposit(wallet, 0, block.timestamp + 1 hours, nonce, sig);
+    }
+
+    /// @dev Everything up to the deposit itself, so the expectRevert lands on the deposit.
+    function _expectEntryRefused(uint256 key, bytes4 selector) internal {
+        address wallet = vm.addr(key);
+        usdc.mint(wallet, DEPOSIT);
+        bytes32 nonce = keccak256(abi.encode("again", wallet));
+        bytes memory sig = _auth(key, wallet, DEPOSIT, nonce, block.timestamp + 1 hours);
+        vm.prank(operator);
+        vm.expectRevert(selector);
+        es.deposit(wallet, 0, block.timestamp + 1 hours, nonce, sig);
+    }
+
+    function _filed(address key) internal view returns (bool) {
+        (uint64 start,,,,,,) = es.participations(key);
+        return start != 0;
+    }
+
+    function _claimAll(address caller, address named) internal {
+        vm.prank(caller);
+        es.claimReward(named);
+        vm.prank(caller);
+        es.claimPrincipal(named);
+    }
+
     // ── entry ───────────────────────────────────────────────────────────────────
 
     /// @dev The whole point of the 3009 path: the participant never sends a transaction, so an
@@ -131,13 +158,7 @@ contract EasyStartTest is Test {
 
     function test_secondEntryFromTheSameAddressIsRefused() public {
         _enter();
-        usdc.mint(participant, DEPOSIT);
-
-        bytes32 nonce = keccak256("enter-again");
-        bytes memory sig = _auth(participantKey, participant, DEPOSIT, nonce, block.timestamp + 1 hours);
-        vm.prank(operator);
-        vm.expectRevert(EasyStart.AlreadyParticipated.selector);
-        es.deposit(participant, 0, block.timestamp + 1 hours, nonce, sig);
+        _expectEntryRefused(participantKey, EasyStart.AlreadyParticipated.selector);
     }
 
     /// @dev The amount is written by the contract, not taken from the caller, so an authorization
@@ -288,7 +309,7 @@ contract EasyStartTest is Test {
     function test_theParticipantClaimsWithTheOperatorKeyRevoked() public {
         _enter();
         vm.warp(block.timestamp + TERM);
-        registry.setOperator(operator, false);
+        registry.setOperatorStatus(operator, false);
 
         vm.prank(participant);
         es.claimReward(participant);
@@ -319,8 +340,7 @@ contract EasyStartTest is Test {
     function test_theRecoveredWalletTakesOverTheParticipation() public {
         _enter();
         address recovered = vm.addr(0xB0B);
-        registry.setRecovery(participant, recovered);
-        registry.setCanonical(recovered, participant);
+        _link(participant, recovered);
         vm.warp(block.timestamp + TERM);
 
         vm.prank(recovered);
@@ -339,18 +359,11 @@ contract EasyStartTest is Test {
     function test_aReplacedWalletCannotEnterASecondTime() public {
         _enter();
 
-        address recovered = vm.addr(0xB0B);
-        registry.setRecovery(participant, recovered);
-        registry.setCanonical(recovered, participant);
+        address recovered = vm.addr(NEW_KEY);
+        _link(participant, recovered);
 
         assertTrue(es.participated(recovered), "the new wallet is the same participation");
-
-        usdc.mint(recovered, DEPOSIT);
-        bytes32 nonce = keccak256("second-gift");
-        bytes memory sig = _auth(0xB0B, recovered, DEPOSIT, nonce, block.timestamp + 1 hours);
-        vm.prank(operator);
-        vm.expectRevert(EasyStart.AlreadyParticipated.selector);
-        es.deposit(recovered, 0, block.timestamp + 1 hours, nonce, sig);
+        _expectEntryRefused(NEW_KEY, EasyStart.AlreadyParticipated.selector);
     }
 
     /// @dev The replaced wallet is treated as stolen: it may not press the button even though the
@@ -358,8 +371,7 @@ contract EasyStartTest is Test {
     function test_theReplacedWalletCanDoNothing() public {
         _enter();
         address recovered = vm.addr(0xB0B);
-        registry.setRecovery(participant, recovered);
-        registry.setCanonical(recovered, participant);
+        _link(participant, recovered);
         vm.warp(block.timestamp + TERM);
 
         vm.prank(participant);
@@ -376,9 +388,8 @@ contract EasyStartTest is Test {
     function test_aFreezeOnTheLiveWalletStopsTheOldParticipation() public {
         _enter();
         address recovered = vm.addr(0xB0B);
-        registry.setRecovery(participant, recovered);
-        registry.setCanonical(recovered, participant);
-        registry.setFrozen(recovered, true);
+        _link(participant, recovered);
+        _freeze(recovered);
         vm.warp(block.timestamp + TERM);
 
         vm.prank(operator);
@@ -388,7 +399,7 @@ contract EasyStartTest is Test {
 
     function test_aFrozenParticipantGetsNothing() public {
         _enter();
-        registry.setFrozen(participant, true);
+        _freeze(participant);
         vm.warp(block.timestamp + TERM);
 
         vm.prank(participant);
@@ -404,7 +415,7 @@ contract EasyStartTest is Test {
     /// @dev Entry is not gated on it: the deposit only moves money into the contract, and it comes
     ///      back to recipientOf whoever that turns out to be. The gate is on the way out.
     function test_aFrozenAddressStillEnters() public {
-        registry.setFrozen(participant, true);
+        _freeze(participant);
         _enter();
         assertTrue(es.participated(participant));
     }
@@ -412,15 +423,183 @@ contract EasyStartTest is Test {
     /// @dev The term runs while the account is frozen; nothing is forfeited by being stopped.
     function test_afterUnfreezingEverythingAccruedIsStillThere() public {
         _enter();
-        registry.setFrozen(participant, true);
+        _freeze(participant);
         vm.warp(block.timestamp + TERM);
-        registry.setFrozen(participant, false);
+        _unfreeze(participant);
 
         vm.prank(participant);
         es.claimReward(participant);
         vm.prank(participant);
         es.claimPrincipal(participant);
         assertEq(usdc.balanceOf(participant), REWARD + DEPOSIT);
+    }
+
+    // ── a link made after the entry ─────────────────────────────────────────────
+
+    /// @dev The new wallet entered as a stranger, the record went under it, and the link then
+    ///      pointed its head at the old wallet, where there is nothing.
+    function test_aWalletThatEnteredBeforeTheLinkKeepsItsParticipation() public {
+        address fresh = vm.addr(NEW_KEY);
+        _enterAs(NEW_KEY);
+        uint256 start = block.timestamp;
+        _link(participant, fresh);
+        vm.warp(start + TERM);
+
+        assertTrue(es.participated(fresh));
+        (uint256 dueAt, uint256 amount) = es.payoutAt(fresh, COUNT);
+        assertEq(dueAt, start + TERM);
+        assertEq(amount, REWARD / COUNT);
+        (uint256 reward, uint256 principal) = es.claimable(fresh);
+        assertEq(reward, REWARD);
+        assertEq(principal, DEPOSIT);
+
+        _claimAll(fresh, fresh);
+        assertEq(usdc.balanceOf(fresh), REWARD + DEPOSIT);
+    }
+
+    function test_aWalletThatEnteredAfterTheLinkIsFoundUnderTheHead() public {
+        address fresh = vm.addr(NEW_KEY);
+        _link(participant, fresh);
+        _enterAs(NEW_KEY);
+        vm.warp(block.timestamp + TERM);
+
+        assertTrue(_filed(participant), "filed under the head");
+        assertFalse(_filed(fresh));
+
+        _claimAll(fresh, fresh);
+        assertEq(usdc.balanceOf(fresh), REWARD + DEPOSIT);
+    }
+
+    function test_syncMovesTheRecordToTheHead() public {
+        address fresh = vm.addr(NEW_KEY);
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+
+        vm.expectEmit(true, true, false, false, address(es));
+        emit EasyStart.ParticipationMoved(fresh, participant);
+        vm.prank(outsider);
+        es.sync(fresh);
+
+        assertFalse(_filed(fresh));
+        assertTrue(_filed(participant));
+
+        vm.warp(block.timestamp + TERM);
+        _claimAll(fresh, fresh);
+        assertEq(usdc.balanceOf(fresh), REWARD + DEPOSIT, "the move changes nobody's money");
+    }
+
+    function test_aClaimSyncsOnTheWay() public {
+        address fresh = vm.addr(NEW_KEY);
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+        vm.warp(block.timestamp + TERM);
+
+        vm.expectEmit(true, true, false, false, address(es));
+        emit EasyStart.ParticipationMoved(fresh, participant);
+        vm.prank(operator);
+        es.claimReward(fresh);
+
+        assertTrue(_filed(participant));
+    }
+
+    function test_syncLeavesEverythingElseAlone() public {
+        vm.recordLogs();
+
+        // not in a chain
+        _enter();
+        es.sync(participant);
+        assertTrue(_filed(participant));
+
+        // in a chain, nothing under the wallet
+        address fresh = vm.addr(NEW_KEY);
+        _link(participant, fresh);
+        es.sync(fresh);
+        assertTrue(_filed(participant));
+
+        // a record under the wallet and one under the head: neither is overwritten
+        address other = vm.addr(0xD0D);
+        address otherFresh = vm.addr(0xE0E);
+        _enterAs(0xD0D);
+        _enterAs(0xE0E);
+        _link(other, otherFresh);
+        es.sync(otherFresh);
+        assertTrue(_filed(other));
+        assertTrue(_filed(otherFresh));
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertTrue(logs[i].topics[0] != EasyStart.ParticipationMoved.selector, "nothing moved");
+        }
+    }
+
+    /// @dev Why the record has to reach the head: a second link files the newest wallet under the
+    ///      head as well, and from there only the head is in sight — for paying and for refusing.
+    function test_aSyncedRecordHoldsThroughASecondLink() public {
+        address fresh = vm.addr(NEW_KEY);
+        address newer = vm.addr(NEWER_KEY);
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+        es.sync(fresh);
+        _link(fresh, newer);
+        vm.warp(block.timestamp + TERM);
+
+        _claimAll(newer, newer);
+        assertEq(usdc.balanceOf(newer), REWARD + DEPOSIT);
+        assertEq(usdc.balanceOf(fresh), 0);
+
+        _expectEntryRefused(NEWER_KEY, EasyStart.AlreadyParticipated.selector);
+    }
+
+    /// @dev Without the sync the newest wallet does not see it, but the wallet that entered still
+    ///      names it, and the money goes to the newest one.
+    function test_anUnsyncedRecordIsReachedThroughTheWalletThatEntered() public {
+        address fresh = vm.addr(NEW_KEY);
+        address newer = vm.addr(NEWER_KEY);
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+        _link(fresh, newer);
+        vm.warp(block.timestamp + TERM);
+
+        assertFalse(es.participated(newer));
+
+        _claimAll(newer, fresh);
+        assertEq(usdc.balanceOf(newer), REWARD + DEPOSIT);
+    }
+
+    function test_aWalletThatEnteredBeforeTheLinkCannotEnterAgain() public {
+        _enterAs(NEW_KEY);
+        _link(participant, vm.addr(NEW_KEY));
+
+        _expectEntryRefused(NEW_KEY, EasyStart.AlreadyParticipated.selector);
+    }
+
+    function test_aReplacedWalletIsRefusedEntry() public {
+        _link(participant, vm.addr(NEW_KEY));
+
+        _expectEntryRefused(participantKey, EasyStart.AccountCompromised.selector);
+    }
+
+    /// @dev Entered from the old wallet before it was taken and from the new one before the link:
+    ///      either wallet is served the head's record, and the new wallet's stays as it was.
+    function test_whereBothExistTheHeadsRecordIsServed() public {
+        address fresh = vm.addr(NEW_KEY);
+        _enter();
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+        vm.warp(block.timestamp + TERM);
+
+        _claimAll(fresh, fresh);
+        assertEq(usdc.balanceOf(fresh), REWARD + DEPOSIT, "one participation paid");
+
+        vm.prank(operator);
+        vm.expectRevert(EasyStart.NothingToClaim.selector);
+        es.claimReward(participant);
+
+        es.sync(fresh);
+        assertTrue(_filed(fresh), "not moved over the head's");
+        (,,,, uint128 deposit,, uint128 rewardPaid) = es.participations(fresh);
+        assertEq(deposit, DEPOSIT);
+        assertEq(rewardPaid, 0);
     }
 
     // ── parameters ──────────────────────────────────────────────────────────────
@@ -531,9 +710,7 @@ contract EasyStartTest is Test {
         assertEq(usdc.balanceOf(participant), REWARD + DEPOSIT, "the whole cycle, door shut");
     }
 
-    /// @dev Not the admin either, although he moves the campaign terms: the switch is the Safe's.
-    /// @dev Shutting is the owner's alone; opening back is an admin's too, so a premature stop
-    ///      does not wait for the Safe.
+    /// @dev Stopping cannot wait for the owner, restarting can.
     function test_theAdminStopsItButOnlyTheOwnerRestarts() public {
         vm.prank(operator);
         vm.expectRevert(EasyStart.NotAuthorized.selector);
