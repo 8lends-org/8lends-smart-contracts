@@ -102,6 +102,9 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     ///         position that predates `cutover` has none of it, which an empty slot already says.
     mapping(address => mapping(uint256 => uint256)) public usdcEraClaimed;
 
+    /// @notice A position ended by `writeOffVesting`: nothing is paid on it in either currency.
+    mapping(address => mapping(uint256 => bool)) public vestingWrittenOff;
+
     // Events
     event UserRegistered(address indexed user, address indexed inviter);
     event InvestmentRecorded(address indexed user, uint256 amount, uint256 projectId);
@@ -110,6 +113,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @notice One payout, split by currency. VestingTokensClaimed counts vesting tokens; this says
     ///         what was actually sent.
     event VestingPaid(address indexed user, uint256 indexed projectId, address to, uint256 tokens, uint256 usdc);
+    event VestingWrittenOff(address indexed user, uint256 indexed projectId);
     event ReferralBonusRecorded(address indexed user, uint256 amount, address indexed child, uint256 projectId);
     event ProjectRewardsActivated(uint256 indexed projectId, uint256 timestamp);
     event ProjectRewardsDeactivated(uint256 indexed projectId);
@@ -343,7 +347,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @dev Claimable now, split at the cutover: tokens for what had unlocked by then, USDC for what
     ///      unlocked since. The cutover is capped at now, so before it everything counts as tokens.
     function _split(address _user, uint256 _projectId) internal view returns (uint256 tokens, uint256 usdcTokens) {
-        if (_isCancelled(_projectId)) return (0, 0);
+        if (_isCancelled(_projectId) || vestingWrittenOff[_user][_projectId]) return (0, 0);
         ReferralData storage refData = projectReferrals[_user][_projectId];
 
         uint256 usdcPaid = usdcEraClaimed[_user][_projectId];
@@ -524,6 +528,19 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
    
 
+    /// @notice Ends the vesting of wallets nobody can reach any more, in both currencies. The tokens
+    ///         that backed it stay here until `withdraw` takes them.
+    function writeOffVesting(address[] calldata _users, uint256 _projectId) external onlyOwner {
+        for (uint256 i; i < _users.length; ++i) {
+            address user = _users[i];
+            require(projectReferrals[user][_projectId].totalRewardsTokens > 0, "No token rewards for this project");
+            require(!vestingWrittenOff[user][_projectId], "Vesting written off");
+
+            vestingWrittenOff[user][_projectId] = true;
+            emit VestingWrittenOff(user, _projectId);
+        }
+    }
+
     /// @notice Send USDC rewards for project to user (manager only)
     /// @param _user User address
     /// @param _projectId Project ID
@@ -550,6 +567,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         require(projectVestingStartTime[_projectId] > 0, "Project rewards not activated");
         require(cutover != 0, "Cutover not set");
         require(!_isCancelled(_projectId), "Vesting cancelled for this project");
+        require(!vestingWrittenOff[_user][_projectId], "Vesting written off");
         require(projectReferrals[_user][_projectId].totalRewardsTokens > 0, "No token rewards for this project");
     }
 

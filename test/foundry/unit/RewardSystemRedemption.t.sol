@@ -443,6 +443,86 @@ contract RewardSystemRedemptionTest is Setup {
 
     // ── getting the leftover tokens back out ──
 
+    // ── write-off ──
+
+    function _writeOff(address _user) internal {
+        address[] memory users = new address[](1);
+        users[0] = _user;
+        vm.prank(owner);
+        rewardSystem.writeOffVesting(users, pid);
+    }
+
+    /// @dev Both halves end: nothing is owed or paid in tokens or in USDC, now or later. The tokens
+    ///      stay on the contract.
+    function test_aWriteOffEndsThePositionInBothCurrencies() public {
+        uint256 t0 = _now();
+        rewardSystem.setCutover(t0 + 10 weeks);
+        _setRate();
+        vm.warp(t0 + 20 weeks);
+        uint256 held = token.balanceOf(address(rewardSystem));
+
+        vm.expectEmit(address(rewardSystem));
+        emit RewardSystem.VestingWrittenOff(investor, pid);
+        _writeOff(investor);
+        assertEq(token.balanceOf(address(rewardSystem)), held);
+
+        vm.warp(t0 + 40 weeks);
+        (uint256 noTokens, uint256 noUsdc) = rewardSystem.getVestingClaimable(investor, pid);
+        assertEq(noTokens, 0);
+        assertEq(noUsdc, 0);
+
+        vm.startPrank(investor);
+        vm.expectRevert("Vesting written off");
+        rewardSystem.claimVestingTokensForProject(pid);
+        vm.expectRevert("Vesting written off");
+        rewardSystem.claimVestingUsdcForProject(pid);
+        vm.stopPrank();
+
+        vm.startPrank(admin);
+        vm.expectRevert("Vesting written off");
+        rewardSystem.sendVestingTokensForProjectToUser(investor, pid);
+        vm.expectRevert("Vesting written off");
+        rewardSystem.sendVestingUsdcForProjectToUser(investor, pid);
+        vm.stopPrank();
+    }
+
+    function test_aWriteOffIsOwnerOnly() public {
+        address[] memory users = new address[](1);
+        users[0] = investor;
+        vm.prank(admin);
+        vm.expectRevert();
+        rewardSystem.writeOffVesting(users, pid);
+    }
+
+    /// @dev A wrong list reverts whole: a repeat, or a wallet with nothing vesting.
+    function test_aWriteOffRefusesARepeatOrAnEmptyPosition() public {
+        _writeOff(investor);
+
+        address[] memory users = new address[](1);
+        users[0] = investor;
+        vm.prank(owner);
+        vm.expectRevert("Vesting written off");
+        rewardSystem.writeOffVesting(users, pid);
+
+        users[0] = attacker;
+        vm.prank(owner);
+        vm.expectRevert("No token rewards for this project");
+        rewardSystem.writeOffVesting(users, pid);
+    }
+
+    function test_aWriteOffLeavesOthersAlone() public {
+        _seedVesting(investor2, pid, VESTING);
+        uint256 t0 = _now();
+        rewardSystem.setCutover(t0 + 10 weeks);
+        vm.warp(t0 + 20 weeks);
+
+        _writeOff(investor);
+
+        vm.prank(investor2);
+        rewardSystem.claimVestingTokensForProject(pid);
+        assertEq(token.balanceOf(investor2), VESTING * 11 * 25_000 / BASIS_POINTS);
+    }
+
     /// @dev Vesting is paid in USDC now, so the tokens seeded for it sit on the contract unspent.
     ///      Pulling them out is a token transfer, and it still has to pass the gate.
     function test_withdrawingTheTokenFlagsTheRecipientAndUnflagsIt() public {
