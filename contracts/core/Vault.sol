@@ -59,7 +59,7 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     ///      this contract (`sell`, `sellFor`) refuse a lost wallet.
     ///      Never above what the wallets hold: too high overstates the floor, too low only
     ///      understates it. What arrives on them later stays in the denominator, on the safe side.
-    uint256 public constant LOST_TOKENS = 15_008_996e18;
+    uint256 public constant LOST_TOKENS = 3_712_330e18;
 
     IERC20 public token;
     IERC20 public usdc;
