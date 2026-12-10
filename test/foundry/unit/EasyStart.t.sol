@@ -602,6 +602,83 @@ contract EasyStartTest is Test {
         assertEq(rewardPaid, 0);
     }
 
+    // ── rescue ──────────────────────────────────────────────────────────────────
+
+    /// @dev The record `test_whereBothExistTheHeadsRecordIsServed` leaves behind.
+    function _shadowed() internal returns (address fresh) {
+        fresh = vm.addr(NEW_KEY);
+        _enter();
+        _enterAs(NEW_KEY);
+        _link(participant, fresh);
+    }
+
+    function test_supportReturnsTheDepositOfAShadowedRecord() public {
+        address fresh = _shadowed();
+        assertEq(es.rescuable(fresh), DEPOSIT);
+
+        vm.expectEmit(address(es));
+        emit EasyStart.DepositRescued(fresh, fresh, DEPOSIT);
+        vm.prank(support);
+        es.rescueDeposit(fresh);
+        assertEq(usdc.balanceOf(fresh), DEPOSIT, "the deposit, at once and without the gift");
+
+        (,,, bool principalPaid,, uint128 reward, uint128 rewardPaid) = es.participations(fresh);
+        assertTrue(principalPaid);
+        assertEq(rewardPaid, reward, "closed");
+        assertEq(es.rescuable(fresh), 0);
+
+        vm.prank(support);
+        vm.expectRevert(EasyStart.NothingToClaim.selector);
+        es.rescueDeposit(fresh);
+
+        vm.warp(block.timestamp + TERM);
+        _claimAll(fresh, fresh);
+        assertEq(usdc.balanceOf(fresh), DEPOSIT + REWARD + DEPOSIT, "the head's record is paid as before");
+    }
+
+    function test_onlySupportOrAdminRescues() public {
+        address fresh = _shadowed();
+
+        vm.prank(operator);
+        vm.expectRevert(EasyStart.NotAuthorized.selector);
+        es.rescueDeposit(fresh);
+
+        vm.prank(fresh);
+        vm.expectRevert(EasyStart.NotAuthorized.selector);
+        es.rescueDeposit(fresh);
+
+        vm.prank(admin);
+        es.rescueDeposit(fresh);
+        assertEq(usdc.balanceOf(fresh), DEPOSIT);
+    }
+
+    /// @dev Every record the claims reach is refused: the head's, an unsynced one with nothing above
+    ///      it, and none at all.
+    function test_aReachableRecordIsNotRescued() public {
+        address fresh = _shadowed();
+        address unsynced = vm.addr(NEWER_KEY);
+        _enterAs(NEWER_KEY);
+        _link(outsider, unsynced);
+
+        address[3] memory wallets = [participant, unsynced, outsider];
+        for (uint256 i; i < wallets.length; ++i) {
+            assertEq(es.rescuable(wallets[i]), 0);
+            vm.prank(support);
+            vm.expectRevert(EasyStart.NotAParticipant.selector);
+            es.rescueDeposit(wallets[i]);
+        }
+        assertEq(usdc.balanceOf(fresh), 0);
+    }
+
+    function test_aFrozenRecipientIsNotRescued() public {
+        address fresh = _shadowed();
+        _freeze(fresh);
+
+        vm.prank(support);
+        vm.expectRevert(abi.encodeWithSelector(EasyStart.AccountFrozen.selector, fresh));
+        es.rescueDeposit(fresh);
+    }
+
     // ── parameters ──────────────────────────────────────────────────────────────
 
     function test_participantKeepsTheTermsHeEnteredOn() public {

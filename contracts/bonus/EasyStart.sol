@@ -58,6 +58,7 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     event KillSwitchSet(bool enabled);
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
     event ParticipationMoved(address indexed from, address indexed to);
+    event DepositRescued(address indexed wallet, address indexed to, uint256 amount);
 
     error ZeroAddress();
     error NotOperator();
@@ -118,12 +119,8 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         // A replaced wallet enters nothing: whatever it is owed already goes to its replacement.
         if (managerRegistry.isCompromised(_participant)) revert AccountCompromised();
 
-        // Both places a record of this person can be: under the head, and under the wallet itself
-        // if it entered before the link and has not been synced.
+        if (participated(_participant)) revert AlreadyParticipated();
         address canonical = managerRegistry.headOf(_participant);
-        if (participations[_participant].start != 0 || participations[canonical].start != 0) {
-            revert AlreadyParticipated();
-        }
 
         uint128 amount = depositAmount;
         participations[canonical] = Participation({
@@ -214,6 +211,25 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         emit ParticipationMoved(_wallet, head);
     }
 
+    /// @notice Returns the deposit of a record no claim reaches: one under a wallet whose head holds
+    ///         a record of its own. The gift is not paid on a second entry.
+    function rescueDeposit(address _wallet) external nonReentrant {
+        if (!managerRegistry.isSupport(msg.sender) && !managerRegistry.isAdmin(msg.sender)) {
+            revert NotAuthorized();
+        }
+        Participation storage p = participations[_wallet];
+        if (p.start == 0 || _keyOf(_wallet) == _wallet) revert NotAParticipant();
+        if (p.principalPaid) revert NothingToClaim();
+        address to = managerRegistry.recipientOf(_wallet);
+        if (managerRegistry.isFrozen(to)) revert AccountFrozen(to);
+
+        p.principalPaid = true;
+        p.rewardPaid = p.reward;
+        uint256 principal = p.deposit;
+        usdc.safeTransfer(to, principal);
+        emit DepositRescued(_wallet, to, principal);
+    }
+
     /// @dev Dividing before multiplying would floor every payout to the same value and pile the
     ///      whole remainder on the last one; this way no two differ by more than a unit.
     function _vestedReward(Participation storage p) private view returns (uint256) {
@@ -225,8 +241,16 @@ contract EasyStart is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
 
     // ── views ───────────────────────────────────────────────────────────────────
 
-    function participated(address _participant) external view returns (bool) {
+    function participated(address _participant) public view returns (bool) {
         return participations[_keyOf(_participant)].start != 0;
+    }
+
+    /// @notice What `rescueDeposit` would return for the wallet: zero for a record the claims reach
+    ///         and for one already returned.
+    function rescuable(address _wallet) external view returns (uint256) {
+        Participation storage p = participations[_wallet];
+        if (p.start == 0 || p.principalPaid || _keyOf(_wallet) == _wallet) return 0;
+        return p.deposit;
     }
 
     function claimable(address _participant) external view returns (uint256 reward, uint256 principal) {
