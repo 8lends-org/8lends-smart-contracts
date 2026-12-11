@@ -55,10 +55,6 @@ contract MockManagerRegistry_MKT {
         canonicalOf[claim] = canonical;
     }
 
-    function getInvestorClaimAddress(address investor) external view returns (address) {
-        return recipientOf(investor);
-    }
-
     function recipientOf(address investor) public view returns (address) {
         address canonical = _canonical(investor);
         address addr = claimAddresses[canonical];

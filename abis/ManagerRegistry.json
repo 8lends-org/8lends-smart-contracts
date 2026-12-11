@@ -477,25 +477,6 @@
     "inputs": [
       {
         "internalType": "address",
-        "name": "_investor",
-        "type": "address"
-      }
-    ],
-    "name": "getInvestorClaimAddress",
-    "outputs": [
-      {
-        "internalType": "address",
-        "name": "",
-        "type": "address"
-      }
-    ],
-    "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "address",
         "name": "_user",
         "type": "address"
       }

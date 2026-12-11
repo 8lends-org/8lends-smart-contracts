@@ -237,23 +237,6 @@ contract ManagerRegistryTest is Setup {
         assertFalse(managerRegistry.isCompromised(attacker));
     }
 
-    /// getInvestorClaimAddress is an alias for recipientOf, so the chain resolves the same way
-    /// through either name. It used to answer b for b and c for c — the two links that were
-    /// superseded — and the contracts paying through it would have paid into a stolen wallet.
-    function test_getInvestorClaimAddress_resolvesTheWholeChain() public {
-        (address b, address c, address d) = _chain();
-
-        assertEq(managerRegistry.getInvestorClaimAddress(investor), d);
-        assertEq(managerRegistry.getInvestorClaimAddress(b), d, "a superseded link still paid out");
-        assertEq(managerRegistry.getInvestorClaimAddress(c), d, "a superseded link still paid out");
-        assertEq(managerRegistry.getInvestorClaimAddress(d), d);
-        assertEq(managerRegistry.getInvestorClaimAddress(attacker), attacker);
-
-        // And the two names cannot drift apart.
-        assertEq(managerRegistry.getInvestorClaimAddress(b), managerRegistry.recipientOf(b));
-        assertEq(managerRegistry.getInvestorClaimAddress(attacker), managerRegistry.recipientOf(attacker));
-    }
-
     function test_setClaimAddress_rejectsAddressAlreadyInAChain() public {
         (address b,, address d) = _chain();
 

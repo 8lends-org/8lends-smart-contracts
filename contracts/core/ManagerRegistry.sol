@@ -269,12 +269,6 @@ contract ManagerRegistry is Initializable, OwnableUpgradeable, UUPSUpgradeable {
         emit Rewards2AddressSet(_rewards2Address);
     }
 
-    /// @notice An alias for recipientOf, under the name deployed call sites know.
-    /// @dev TODO: remove at the next upgrade of this contract, once nothing on chain reads it.
-    function getInvestorClaimAddress(address _investor) public view returns (address) {
-        return recipientOf(_investor);
-    }
-
     /// @notice Where payouts for this user must go; the user's own address if nothing was overridden.
     /// @dev Accepts any address of a chain: A -> B -> C returns C for all three.
     function recipientOf(address _user) public view returns (address) {
