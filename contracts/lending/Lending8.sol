@@ -645,15 +645,15 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
 
     /// @dev Returns price of 1 raw collateral token in raw loan token units, scaled by 1e36.
     /// @dev Oracle prices are in priceDecimals (e.g. 8); conversion uses token decimals.
-    /// @dev Collateral price in loan token units, from the oracle's price range: `high` takes the optimistic side
-    /// (liquidation), otherwise the pessimistic one (borrowing, collateral withdrawal, health).
-    function _getCollateralPrice(MarketParams memory marketParams, bool high) internal view returns (uint256) {
+    /// @dev Collateral price in loan token units, from the oracle's price range: `mid` takes the middle of each range
+    /// (liquidation), otherwise the side worse for the borrower (borrowing, collateral withdrawal, health).
+    function _getCollateralPrice(MarketParams memory marketParams, bool mid) internal view returns (uint256) {
         // Borrow, collateral withdrawal and liquidation wait out a sequencer outage; supply and repay never price.
         require(IOraclePrice(oracle).sequencerReady(), ErrorsLib.SEQUENCER_NOT_READY);
         (uint256 collateralLow, uint256 collateralHigh) = IOraclePrice(oracle).getPriceRange(marketParams.collateralToken);
         (uint256 loanLow, uint256 loanHigh) = IOraclePrice(oracle).getPriceRange(marketParams.loanToken);
-        uint256 collateralUsd = high ? collateralHigh : collateralLow;
-        uint256 loanUsd = high ? loanLow : loanHigh;
+        uint256 collateralUsd = mid ? (collateralLow + collateralHigh) / 2 : collateralLow;
+        uint256 loanUsd = mid ? (loanLow + loanHigh) / 2 : loanHigh;
         require(collateralUsd > 0 && loanUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
         uint8 collateralDecimals = uint8(IERC20Metadata(marketParams.collateralToken).decimals());
         uint8 loanDecimals = uint8(IERC20Metadata(marketParams.loanToken).decimals());

@@ -137,7 +137,12 @@ contract OracleTest is Test {
     /// @dev USD per token as a pool tick: log base 1.0001 of the raw usd/token ratio (1e-12 scale), signed by
     /// which of the two is token0. 103 USD and 110 USD are the only prices the tests need.
     function _uniswap(uint256 priceUsd6) internal {
-        int24 t = priceUsd6 == 103e6 ? int24(-229_974) : int24(-229_317);
+        int24 t;
+        if (priceUsd6 == 90e6) t = -231_323;
+        else if (priceUsd6 == 103e6) t = -229_974;
+        else if (priceUsd6 == 104e6) t = -229_877;
+        else if (priceUsd6 == 110e6) t = -229_317;
+        else revert("no tick for this price");
         pool.setTick(address(token) < address(usd) ? t : -t);
         oracle.setUniswapPool(address(token), address(pool));
     }
@@ -205,6 +210,22 @@ contract OracleTest is Test {
         (uint256 low, uint256 high) = _range();
         assertEq(low, 100e8);
         assertApproxEqRel(high, 110e8, 1e14);
+    }
+
+    function test_range_uniswapWithinDeviation_isChainlink() public {
+        _chainlink(100e8, 60);
+        _uniswap(104e6);
+        (uint256 low, uint256 high) = _range();
+        assertEq(low, 100e8);
+        assertEq(high, 100e8);
+    }
+
+    function test_range_uniswapBelowPastDeviation_spansBoth() public {
+        _chainlink(100e8, 60);
+        _uniswap(90e6);
+        (uint256 low, uint256 high) = _range();
+        assertApproxEqRel(low, 90e8, 1e14);
+        assertEq(high, 100e8);
     }
 
     function test_range_staleChainlink_isLeftOut() public {

@@ -211,17 +211,17 @@ contract Oracle is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         return result;
     }
 
-    /// @notice Lowest and highest price among fresh sources (priceDecimals); (0, 0) when none is fresh.
+    /// @notice Price range for a token (priceDecimals); (0, 0) when no source is fresh.
+    /// A fresh Chainlink answer is the price, collapsed to one point, unless a fresh Uniswap price lies more than
+    /// maxPriceChangePercent away; then the range spans both. Without a fresh Chainlink answer, Uniswap alone.
     /// Unlike getPrice, sources that disagree do not cancel each other: the caller takes the side that is safe for
     /// its action, so a gap between sources never stops it.
     function getPriceRange(address _token) external view returns (uint256 low, uint256 high) {
         (uint256 chainLinkPrice, uint256 updatedAt) = _getChainlinkPriceAndTime(_token);
-        if (_isChainLinkFresh(_token, chainLinkPrice, updatedAt)) (low, high) = (chainLinkPrice, chainLinkPrice);
         uint256 uniswapPrice = _getUniswapTwapPrice(_token);
-        if (uniswapPrice > 0) {
-            if (low == 0 || uniswapPrice < low) low = uniswapPrice;
-            if (uniswapPrice > high) high = uniswapPrice;
-        }
+        if (!_isChainLinkFresh(_token, chainLinkPrice, updatedAt)) return (uniswapPrice, uniswapPrice);
+        if (uniswapPrice == 0 || _isWithinDeviation(uniswapPrice, chainLinkPrice)) return (chainLinkPrice, chainLinkPrice);
+        return chainLinkPrice < uniswapPrice ? (chainLinkPrice, uniswapPrice) : (uniswapPrice, chainLinkPrice);
     }
 
     function _isChainLinkFresh(address _token, uint256 _price, uint256 _updatedAt) internal view returns (bool) {
