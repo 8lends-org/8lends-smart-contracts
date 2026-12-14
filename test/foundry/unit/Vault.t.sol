@@ -91,9 +91,11 @@ contract VaultTest is Setup {
         paid = _sell(holder, 1_000e18);
     }
 
+    /// @dev `placeFunds` cannot move anything while the buffer is the whole backing, so money is
+    ///      taken out the way a custodian would hold it: the vault's books see only its balance.
     function _place(uint256 _amount) internal {
-        vm.prank(owner);
-        vault.placeFunds(_amount);
+        vm.prank(address(vault));
+        usdc.transfer(custodian, _amount);
     }
 
     function _sendBack(address _from, uint256 _amount) internal {
@@ -997,30 +999,9 @@ contract VaultTest is Setup {
 
     // ── Placement ──
 
-    function test_placementIsLoggedAtCost() public {
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit Vault.FundsPlaced(custodian, 10e6, 10e6);
-        _place(10e6);
-
-        assertEq(usdc.balanceOf(custodian), 10e6);
-        assertEq(vault.placedCost(), 10e6);
-
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit Vault.FundsPlaced(custodian, 5e6, 15e6);
-        _place(5e6);
-        _assertBooksBalance();
-    }
-
-    function test_theBufferIsFortyPerCentOfTheBacking() public {
-        // Exactly sixty per cent may leave. One unit more and the on-chain part dips under forty —
-        // forty per cent of the backing, not of what is left: the second placement is measured
-        // against the whole, with the first one still counted.
-        uint256 buffer = (BACKING * 40) / 100;
-        _place(BACKING - buffer);
-        assertEq(usdc.balanceOf(address(vault)), buffer);
-
+    function test_theWholeBackingStaysOnChain() public {
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(Vault.BufferBreached.selector, buffer - 1, buffer));
+        vm.expectRevert(abi.encodeWithSelector(Vault.BufferBreached.selector, BACKING - 1, BACKING));
         vault.placeFunds(1);
     }
 

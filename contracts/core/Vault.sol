@@ -37,8 +37,8 @@ contract Vault is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentrancy
     /// @notice The least of the backing that must still be on chain after a placement. Checked at
     ///         `placeFunds` and nowhere else: a buffer that buybacks later eat
     ///         into is restored by the custodian sending money back, not caught.
-    /// @dev A setter would need a lower bound of its own, and nobody has asked for one.
-    uint256 public constant MIN_BUFFER = 400_000;
+    /// @dev The whole backing, so nothing can be placed; a lower share takes an upgrade.
+    uint256 public constant MIN_BUFFER = 1_000_000;
 
     /// @notice The window's share of the denominator: what can leave at the floor within it.
     uint256 public constant WINDOW_SHARE = 200_000;

@@ -13,8 +13,8 @@ contract FundraiseVaultContributionTest is Setup {
     uint256 public constant INVEST = 100_000e6;
     uint256 public constant FEE = (INVEST * PLATFORM_FEE) / BASIS_POINTS; // 3 000 USDC
 
-    /// @dev 15% of a 3% fee — 0.45% of turnover.
-    uint256 public constant RATE = 150_000;
+    /// @dev 0.4% of turnover out of a 3% fee: 2/15 of it, rounded down so the vault never gets more.
+    uint256 public constant RATE = 133_333;
 
     function setUp() public override {
         super.setUp();
@@ -55,7 +55,7 @@ contract FundraiseVaultContributionTest is Setup {
     function test_startsSwitchedOff() public view {
         assertEq(fundraise.vault(), address(0));
         assertEq(fundraise.vaultContributionRate(), 0);
-        assertEq(fundraise.MAX_VAULT_CONTRIBUTION_RATE(), 350_000);
+        assertEq(fundraise.MAX_VAULT_CONTRIBUTION_RATE(), 150_000);
     }
 
     function test_rateZero_wholeFeeToTreasury() public {
@@ -71,13 +71,13 @@ contract FundraiseVaultContributionTest is Setup {
 
     // ── The split ──
 
-    function test_split_fifteenPercentOfTheFee() public {
+    function test_split_fourTenthsOfAPercentOfTurnover() public {
         _enable(RATE);
 
         (uint256 toBorrower, uint256 toTreasury, uint256 toVault) = _fundWith(pid, INVEST);
 
-        assertEq(toVault, 450e6, "0.45% of turnover");
-        assertEq(toTreasury, 2_550e6, "2.55% of turnover");
+        assertEq(toVault, 399_999_000, "0.4% of turnover, short by the rounding of the rate");
+        assertEq(toTreasury, 2_600_001_000, "the rest of the fee");
         assertEq(toBorrower, INVEST - FEE, "borrower unchanged");
     }
 
@@ -86,7 +86,7 @@ contract FundraiseVaultContributionTest is Setup {
 
         _fundWith(pid, INVEST);
 
-        assertEq(vault.backing(), 450e6);
+        assertEq(vault.backing(), 399_999_000);
         assertEq(vault.excess(), 0);
         assertEq(usdc.allowance(address(fundraise), address(vault)), 0);
     }
@@ -96,7 +96,7 @@ contract FundraiseVaultContributionTest is Setup {
         _investAs(investor, pid, INVEST, inviter);
 
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit Fundraise.PlatformFeeSplit(pid, 2_550e6, 450e6);
+        emit Fundraise.PlatformFeeSplit(pid, 2_600_001_000, 399_999_000);
         _fundProject(pid);
     }
 
@@ -117,7 +117,7 @@ contract FundraiseVaultContributionTest is Setup {
         assertEq(toVault, 0);
         assertEq(toTreasury, 0);
 
-        // 200 units: fee 6, share 6 × 15% = 0.9 → 0.
+        // 200 units: fee 6, share 6 × 13.3333% = 0.8 → 0.
         uint256 small2 = _createProject(1, 200_000e6);
         (, toTreasury, toVault) = _fundWith(small2, 200);
         assertEq(toVault, 0);
@@ -134,14 +134,14 @@ contract FundraiseVaultContributionTest is Setup {
         uint256 pid2 = _createProject(20_000e6, 200_000e6);
         (,, uint256 second) = _fundWith(pid2, INVEST);
 
-        assertEq(first, 450e6);
+        assertEq(first, 399_999_000);
         assertEq(second, 300e6);
-        assertEq(vault.backing(), 750e6, "first share not recounted");
+        assertEq(vault.backing(), 699_999_000, "first share not recounted");
     }
 
     function testFuzz_splitAddsUp(uint256 _amount, uint256 _rate) public {
         _amount = bound(_amount, 20_000e6, 200_000e6);
-        _rate = bound(_rate, 0, 350_000);
+        _rate = bound(_rate, 0, 150_000);
         _enable(_rate);
 
         (uint256 toBorrower, uint256 toTreasury, uint256 toVault) = _fundWith(pid, _amount);
@@ -158,15 +158,15 @@ contract FundraiseVaultContributionTest is Setup {
     function test_setRate_aboveMaxReverts() public {
         vm.prank(owner);
         vm.expectRevert(Fundraise.VaultRateAboveMax.selector);
-        fundraise.setVaultContributionRate(350_001);
+        fundraise.setVaultContributionRate(150_001);
     }
 
     function test_setRate_atMaxPasses() public {
         vm.prank(owner);
         vm.expectEmit(false, false, false, true, address(fundraise));
-        emit Fundraise.VaultContributionSet(350_000);
-        fundraise.setVaultContributionRate(350_000);
-        assertEq(fundraise.vaultContributionRate(), 350_000);
+        emit Fundraise.VaultContributionSet(150_000);
+        fundraise.setVaultContributionRate(150_000);
+        assertEq(fundraise.vaultContributionRate(), 150_000);
     }
 
     function test_setVault_emitsAndAcceptsZero() public {
@@ -266,7 +266,7 @@ contract FundraiseVaultContributionTest is Setup {
     function test_initializeVaultContribution_rateAboveMaxReverts() public {
         vm.prank(owner);
         vm.expectRevert(Fundraise.VaultRateAboveMax.selector);
-        fundraise.initializeVaultContribution(address(vault), 350_001);
+        fundraise.initializeVaultContribution(address(vault), 150_001);
     }
 
     function test_initializeVaultContribution_ownerOnly() public {

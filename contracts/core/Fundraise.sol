@@ -137,7 +137,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     uint256 public constant MAX_KYC_LESS_INVEST_USD = 500 * BASIS_POINTS; // 500_000_000 = 500 USD
 
     /// @dev A constant rather than a bound the owner can move: what reaches the vault never comes back.
-    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 350_000;
+    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 150_000;
 
     enum Stage {
         ComingSoon,
