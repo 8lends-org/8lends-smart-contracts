@@ -736,4 +736,183 @@ contract SellerTest is Setup {
         vm.expectPartialRevert(Seller.AnnualMintCapReached.selector);
         _submit(buyer, cost, left, sig, authNonce, deadline);
     }
+
+    // ── Team purchases ──
+
+    function _addTeam(address _wallet) internal {
+        vm.prank(owner);
+        seller.setTeamWallet(_wallet, true);
+    }
+
+    /// @dev Exact for whole tokens at this floor, so the payment is the floor weight and no more.
+    function _fundTeam(address _wallet, uint256 _tokens) internal returns (uint256 cost) {
+        cost = vault.floor() * _tokens / 1e18;
+        vm.prank(owner);
+        usdc3009.mint(_wallet, cost);
+        vm.prank(_wallet);
+        usdc3009.approve(address(seller), cost);
+    }
+
+    function _teamBuy(address _wallet, uint256 _tokens) internal {
+        uint256 cost = _fundTeam(_wallet, _tokens);
+        vm.prank(_wallet);
+        seller.teamBuy(cost, _tokens);
+    }
+
+    function _nextTeamPeriod() internal {
+        vm.warp((block.timestamp / seller.TEAM_PERIOD() + 1) * seller.TEAM_PERIOD());
+    }
+
+    function test_theTeamBuysAtTheFloorAndThePaymentAllBacksIt() public {
+        address team = makeAddr("team");
+        _addTeam(team);
+        uint256 backingBefore = vault.backing();
+        uint256 cost = _fundTeam(team, 500e18);
+
+        vm.expectEmit(true, false, false, true, address(seller));
+        emit Seller.TeamBought(team, 500e18, cost, FLOOR);
+        vm.prank(team);
+        seller.teamBuy(cost, 500e18);
+
+        assertEq(lnds.balanceOf(team), 500e18);
+        assertEq(vault.backing(), backingBefore + cost, "the whole payment");
+        assertEq(usdc3009.balanceOf(sellerTreasury), 0, "no markup to split");
+        assertEq(vault.floor(), FLOOR);
+    }
+
+    function testFuzz_aTeamPurchaseNeverLowersTheFloor(uint256 _usdc) public {
+        address team = makeAddr("team");
+        _addTeam(team);
+        // From a single unit up to the period cap's worth.
+        _usdc = bound(_usdc, 1, 10_500e6);
+
+        vm.prank(owner);
+        usdc3009.mint(team, _usdc);
+        uint256 floorBefore = vault.floor();
+
+        vm.startPrank(team);
+        usdc3009.approve(address(seller), _usdc);
+        seller.teamBuy(_usdc, 0);
+        vm.stopPrank();
+
+        assertGe(vault.floor(), floorBefore);
+    }
+
+    function test_onlyATeamWalletBuysAtTheFloor() public {
+        vm.prank(buyer);
+        vm.expectRevert(Seller.NotTeamWallet.selector);
+        seller.teamBuy(2.1e6, 0);
+
+        address team = makeAddr("team");
+        _addTeam(team);
+        _teamBuy(team, 100e18);
+
+        vm.prank(attacker);
+        vm.expectRevert();
+        seller.setTeamWallet(team, false);
+
+        vm.prank(owner);
+        vm.expectEmit(true, false, false, true, address(seller));
+        emit Seller.TeamWalletSet(team, false);
+        seller.setTeamWallet(team, false);
+
+        vm.prank(team);
+        vm.expectRevert(Seller.NotTeamWallet.selector);
+        seller.teamBuy(2.1e6, 0);
+    }
+
+    function test_aFrozenTeamWalletIsRefused() public {
+        address team = makeAddr("team");
+        _addTeam(team);
+        vm.prank(team);
+        managerRegistry.freeze(team);
+
+        vm.prank(team);
+        vm.expectRevert(Seller.AccountFrozen.selector);
+        seller.teamBuy(2.1e6, 0);
+    }
+
+    function test_aReplacedTeamWalletIsRefused() public {
+        address team = makeAddr("team");
+        _addTeam(team);
+        vm.prank(owner);
+        managerRegistry.setInvestorClaimAddress(team, makeAddr("recovery"));
+
+        vm.prank(team);
+        vm.expectRevert(Seller.AccountCompromised.selector);
+        seller.teamBuy(2.1e6, 0);
+    }
+
+    function test_fewerTokensThanTheTeamAskedForReverts() public {
+        address team = makeAddr("team");
+        _addTeam(team);
+        uint256 cost = _fundTeam(team, 100e18);
+
+        vm.prank(team);
+        vm.expectRevert(abi.encodeWithSelector(Seller.TooFewTokens.selector, 100e18, 100e18 + 1));
+        seller.teamBuy(cost, 100e18 + 1);
+    }
+
+    function test_thePeriodCapIsSharedByEveryTeamWallet() public {
+        _deployStack(20_000_000e18, IN_WALLETS, BACKING);
+        address first = makeAddr("team one");
+        address second = makeAddr("team two");
+        _addTeam(first);
+        _addTeam(second);
+
+        _teamBuy(first, 300_000e18);
+        _teamBuy(second, 200_000e18);
+
+        (uint256 thisPeriod, uint256 total) = seller.teamAllowance();
+        assertEq(thisPeriod, 0);
+        assertEq(total, 11_500_000e18);
+
+        uint256 cost = _fundTeam(first, 1e18);
+        vm.prank(first);
+        vm.expectRevert(abi.encodeWithSelector(Seller.TeamCapReached.selector, 1e18, 0));
+        seller.teamBuy(cost, 0);
+    }
+
+    function test_thePeriodCapComesBackButDoesNotCarryOver() public {
+        _deployStack(20_000_000e18, IN_WALLETS, BACKING);
+        address team = makeAddr("team");
+        _addTeam(team);
+
+        _teamBuy(team, 200_000e18);
+        (uint256 thisPeriod, uint256 total) = seller.teamAllowance();
+        assertEq(thisPeriod, 300_000e18);
+        assertEq(total, 11_800_000e18);
+
+        // Three periods on, with no purchase in between: one period's worth, not three.
+        _nextTeamPeriod();
+        _nextTeamPeriod();
+        _nextTeamPeriod();
+        (thisPeriod, total) = seller.teamAllowance();
+        assertEq(thisPeriod, 500_000e18);
+        assertEq(total, 11_800_000e18);
+
+        _teamBuy(team, 500_000e18);
+        (thisPeriod,) = seller.teamAllowance();
+        assertEq(thisPeriod, 0);
+    }
+
+    function test_theTotalCapIsTwelveMillion() public {
+        _deployStack(20_000_000e18, IN_WALLETS, BACKING);
+        address team = makeAddr("team");
+        _addTeam(team);
+
+        for (uint256 i; i < 24; ++i) {
+            _teamBuy(team, 500_000e18);
+            _nextTeamPeriod();
+        }
+
+        (uint256 thisPeriod, uint256 total) = seller.teamAllowance();
+        assertEq(thisPeriod, 0, "a fresh period does not reopen a spent total");
+        assertEq(total, 0);
+
+        uint256 cost = _fundTeam(team, 1e18);
+        vm.prank(team);
+        vm.expectRevert(abi.encodeWithSelector(Seller.TeamCapReached.selector, 1e18, 0));
+        seller.teamBuy(cost, 0);
+    }
 }

@@ -39,6 +39,15 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
 
     uint256 public constant MINT_YEAR = 365 days;
 
+    /// @notice The most the team wallets may buy at the floor, all of them together.
+    uint256 public constant TEAM_CAP = 12_000_000e18;
+
+    /// @notice The most the team wallets may buy at the floor within one `TEAM_PERIOD`. What is
+    ///         left unbought does not carry over.
+    uint256 public constant TEAM_PERIOD_CAP = 500_000e18;
+
+    uint256 public constant TEAM_PERIOD = 30 days;
+
     /// @dev EIP-712 with the smallest domain that still pins the deployment: no name or version,
     ///      because the backend signs these and nobody reads them in a wallet. The typehash is
     ///      what keeps this message apart from the ones the same key signs for Fundraise and
@@ -90,6 +99,13 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     uint256 public mintYearCap;
     uint256 public mintedThisYear;
 
+    mapping(address => bool) public isTeamWallet;
+
+    /// @dev `block.timestamp / TEAM_PERIOD` at the last team purchase.
+    uint256 public teamPeriod;
+    uint256 public teamBoughtInPeriod;
+    uint256 public teamBoughtTotal;
+
     event Sold(
         address indexed buyer,
         uint256 tokenAmount,
@@ -106,6 +122,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     event ReserveSet(address indexed reserve);
     event VaultSet(address indexed vault);
     event Migrated(address indexed owner, address indexed to, uint256 amount);
+    event TeamWalletSet(address indexed wallet, bool status);
+    event TeamBought(address indexed buyer, uint256 tokenAmount, uint256 usdcAmount, uint256 floor);
 
     error ZeroAddress();
     error ZeroAmount();
@@ -120,6 +138,8 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     error AccountCompromised();
     error NotCompromised();
     error AnnualMintCapReached(uint256 requested, uint256 left);
+    error NotTeamWallet();
+    error TeamCapReached(uint256 requested, uint256 left);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -262,6 +282,52 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
         sale.toTreasury = _usdcAmount - sale.toVault;
     }
 
+    // ── Team purchases ──
+
+    /**
+     * @notice A team wallet buys at `1.0 × floor`, with no backend signature: the caps below are
+     *         the limit. The whole payment goes to the vault, so the floor does not fall.
+     * @dev Paid by allowance rather than EIP-3009, so a multisig can buy too.
+     */
+    function teamBuy(uint256 _usdcAmount, uint256 _minTokenAmount) external nonReentrant {
+        if (!isTeamWallet[msg.sender]) revert NotTeamWallet();
+        if (managerRegistry.isFrozen(msg.sender)) revert AccountFrozen();
+        if (managerRegistry.isCompromised(msg.sender)) revert AccountCompromised();
+
+        uint256 floorPrice = vault.floor();
+        // Down, so the payment always covers the floor weight of what is delivered.
+        uint256 tokenAmount = Math.mulDiv(_usdcAmount, 10 ** TOKEN_DECIMALS, floorPrice);
+        if (tokenAmount < _minTokenAmount) revert TooFewTokens(tokenAmount, _minTokenAmount);
+
+        (uint256 left,) = teamAllowance();
+        if (tokenAmount > left) revert TeamCapReached(tokenAmount, left);
+
+        uint256 period = block.timestamp / TEAM_PERIOD;
+        if (period != teamPeriod) {
+            teamPeriod = period;
+            teamBoughtInPeriod = tokenAmount;
+        } else {
+            teamBoughtInPeriod += tokenAmount;
+        }
+        teamBoughtTotal += tokenAmount;
+
+        usdc.safeTransferFrom(msg.sender, address(this), _usdcAmount);
+        usdc.approve(address(vault), _usdcAmount);
+        vault.contribute(_usdcAmount);
+
+        _deliver(msg.sender, tokenAmount);
+
+        emit TeamBought(msg.sender, tokenAmount, _usdcAmount, floorPrice);
+    }
+
+    /// @notice What the team wallets may still buy at the floor: in the current period, and in all.
+    ///         The first is never above the second.
+    function teamAllowance() public view returns (uint256 thisPeriod, uint256 total) {
+        total = TEAM_CAP - teamBoughtTotal;
+        uint256 used = block.timestamp / TEAM_PERIOD == teamPeriod ? teamBoughtInPeriod : 0;
+        thisPeriod = Math.min(TEAM_PERIOD_CAP - used, total);
+    }
+
     // ── Delivery and minting ──
 
     /// @dev The inventory is pulled from the reserve by allowance; what the reserve cannot cover is
@@ -378,6 +444,11 @@ contract Seller is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentranc
     function setTrustedSigner(address _signer) external onlyOwner {
         trustedSigner = _signer;
         emit TrustedSignerSet(_signer);
+    }
+
+    function setTeamWallet(address _wallet, bool _status) external onlyOwner {
+        isTeamWallet[_wallet] = _status;
+        emit TeamWalletSet(_wallet, _status);
     }
 
     function setReserve(address _reserve) external onlyOwner {
