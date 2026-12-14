@@ -157,15 +157,14 @@ describe("Oracle", function () {
     return { oracle, owner };
   }
 
-  /** All three sources wired to the live base feeds for cbBTC. */
+  /** Chainlink and Uniswap V3 wired to the live Base feeds for cbBTC. Pyth is not wired: its on-chain price is
+   *  only as fresh as the last push, so a live fork cannot count on it. */
   async function btcOracleFixture(): Promise<{ oracle: Oracle; result: PriceResult }> {
     const { oracle } = await deployOracleFixture();
     const token = config.tokens.cbBTC;
     const poolBtcUsdc = await getBestV3Pool(ethers.provider, token, config.tokens.USDC);
     await oracle.setChainlinkFeed(token, config.chainlink.CHAINLINK_BTC_USD);
     await oracle.setUniswapPool(token, poolBtcUsdc);
-    await oracle.setPyth(config.pyth.PYTH);
-    await oracle.setPythPriceId(token, config.pyth.PYTH_BTC_USD_ID);
     const result = await oracle.getPrice(token);
     return { oracle, result };
   }
@@ -173,7 +172,7 @@ describe("Oracle", function () {
   describe("on Base fork", function () {
     this.timeout(90_000);
 
-    // cbBTC reads live Chainlink, Pyth and Uniswap V3, so nothing below may depend on where BTC
+    // cbBTC reads live Chainlink and Uniswap V3, so nothing below may depend on where BTC
     // trades: each check is a property the oracle promises, with tolerances read from the contract.
     it("picks a source, names it, and returns exactly that source's price", async function () {
       const { result } = await loadFixture(btcOracleFixture);
