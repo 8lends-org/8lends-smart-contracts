@@ -193,6 +193,34 @@ contract BuybackTest is Setup {
         vm.stopPrank();
     }
 
+    function test_withdrawAllTakesTheWholeBalanceOfEachAsset() public {
+        _sell(1_000e18);
+
+        address vault = makeAddr("vault");
+        vm.startPrank(owner);
+        buyback.withdrawAll(address(token), vault);
+        buyback.withdrawAll(address(usdc), owner);
+        vm.stopPrank();
+
+        assertEq(token.balanceOf(vault), 1_000e18);
+        assertEq(usdc.balanceOf(owner), 10_000e6 - 20e6);
+        assertEq(token.balanceOf(address(buyback)), 0);
+        assertEq(usdc.balanceOf(address(buyback)), 0);
+        assertFalse(managerRegistry.isPool(vault), "the mark was handed back");
+    }
+
+    function test_withdrawAllOfAnEmptyBalanceReverts() public {
+        vm.prank(owner);
+        vm.expectRevert(Buyback.ZeroAmount.selector);
+        buyback.withdrawAll(address(token), owner);
+    }
+
+    function test_onlyOwnerWithdrawsAll() public {
+        vm.prank(attacker);
+        vm.expectRevert();
+        buyback.withdrawAll(address(usdc), attacker);
+    }
+
     function test_onlyOwnerWithdraws() public {
         _sell(1_000e18);
 

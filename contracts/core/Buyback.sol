@@ -145,6 +145,15 @@ contract Buyback is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentran
     /// @dev The pool mark is put back as it was found, so a recipient that already had one keeps
     ///      it afterwards.
     function withdraw(address _asset, address _to, uint256 _amount) external onlyOwner {
+        _withdraw(_asset, _to, _amount);
+    }
+
+    /// @notice Withdraws the whole balance of the asset.
+    function withdrawAll(address _asset, address _to) external onlyOwner {
+        _withdraw(_asset, _to, IERC20(_asset).balanceOf(address(this)));
+    }
+
+    function _withdraw(address _asset, address _to, uint256 _amount) private {
         if (_to == address(0)) revert ZeroAddress();
         if (_amount == 0) revert ZeroAmount();
 
