@@ -3,6 +3,7 @@ pragma solidity ^0.8.23;
 
 import "../Setup.sol";
 import {Buyback} from "../../../contracts/core/Buyback.sol";
+import {Vault} from "../../../contracts/core/Vault.sol";
 
 contract BuybackTest is Setup {
     Buyback public buyback;
@@ -219,6 +220,43 @@ contract BuybackTest is Setup {
         vm.prank(attacker);
         vm.expectRevert();
         buyback.withdrawAll(address(usdc), attacker);
+    }
+
+    function _vault() internal returns (Vault v) {
+        Vault impl = new Vault();
+        bytes memory initData = abi.encodeCall(
+            Vault.initialize, (address(token), address(usdc), address(managerRegistry), makeAddr("fundraise"))
+        );
+        v = Vault(address(new ERC1967Proxy(address(impl), initData)));
+    }
+
+    function test_contributeAllPaysTheWholeUsdcBalanceIntoBacking() public {
+        _sell(1_000e18);
+        Vault vault = _vault();
+
+        vm.prank(owner);
+        buyback.contributeAll(address(vault));
+
+        assertEq(vault.backing(), 10_000e6 - 20e6);
+        assertEq(usdc.balanceOf(address(vault)), 10_000e6 - 20e6);
+        assertEq(usdc.balanceOf(address(buyback)), 0);
+        assertEq(usdc.allowance(address(buyback), address(vault)), 0);
+    }
+
+    function test_contributeAllOfAnEmptyBalanceReverts() public {
+        Vault vault = _vault();
+        vm.startPrank(owner);
+        buyback.withdrawAll(address(usdc), owner);
+        vm.expectRevert(Buyback.ZeroAmount.selector);
+        buyback.contributeAll(address(vault));
+        vm.stopPrank();
+    }
+
+    function test_onlyOwnerContributes() public {
+        Vault vault = _vault();
+        vm.prank(attacker);
+        vm.expectRevert();
+        buyback.contributeAll(address(vault));
     }
 
     function test_onlyOwnerWithdraws() public {
