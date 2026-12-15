@@ -141,7 +141,8 @@
         }
       },
       "evmVersion": "paris"
-    }
+    },
+    "pendingImpl": "0x15A7390D8FaeCE934956C02C2D4867D2388fC46A"
   },
   "LeagueBonus": {
     "proxy": "0x1e58bDd25d5c641Cbf5e1E3cCc8D996C7F50cC46",
@@ -217,7 +218,8 @@
         }
       },
       "evmVersion": "paris"
-    }
+    },
+    "pendingImpl": "0xD51bf69794E38E97E84F47043B988A55db4ea500"
   },
   "Market": {
     "proxy": "0xCe6F6905e19ED493556Eb57893ee19A417490356",
@@ -274,7 +276,8 @@
         }
       },
       "evmVersion": "paris"
-    }
+    },
+    "pendingImpl": "0x5aa52E0577B001A56a67c2119786D729955ce9c2"
   },
   "Rewards2": {
     "proxy": "0xA841EE5340Dd851B595f95B0B2B0b677FD79D73F",
@@ -473,6 +476,83 @@
     "matchesDeployed": true,
     "deployedFrom": "8d1063e",
     "deployedAt": "Oct-27-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "pendingImpl": "0x9E638bf61e2a7F4E66bE0d0F2699F8137E72D025"
+  },
+  "TreasurySales": {
+    "proxy": "0x17A66D6835e9b906195ccC81feFe6911DC1B8AA5",
+    "impl": "0x160B99D6C6738B8b3F4b0cfa74Cbe3b9267726ec",
+    "buildHash": "0x94c02a291daf9a299160bd0d472616065290d007f3d71fbfebf40fca74dd4427",
+    "matchesDeployed": true,
+    "deployedFrom": "17fe193",
+    "deployedAt": "Dec-15-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    }
+  },
+  "Vault": {
+    "proxy": "0x0044CfDe7A5A059743269D8d3ed6b6605CdCcF70",
+    "impl": "0xAe9507681Bbf3a158AE753d5bd5fAA870a821C4B",
+    "buildHash": "0x2ac55fe7fe811a6fc62a85079758147c945dc6ae2f288997c1257a8a25dfdfdd",
+    "matchesDeployed": true,
+    "deployedFrom": "17fe193",
+    "deployedAt": "Dec-15-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    }
+  },
+  "SupplyReserve": {
+    "proxy": "0x754786891b57c372Db221dD881C3c4115D179077",
+    "impl": null,
+    "buildHash": "0x3f5e5e7ffdd899e2e65485b88ec00080382399a43dddb404c0e2b32c1c196223",
+    "matchesDeployed": true,
+    "deployedFrom": "17fe193",
+    "deployedAt": "Dec-15-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    }
+  },
+  "Seller": {
+    "proxy": "0x2e68B6C1f3Bbe54D22cCB944CCabb5127f3947D1",
+    "impl": "0xD5d44AdcAc1B4eb0Fc4a148Af44B06ABf4Ba8c87",
+    "buildHash": "0x9c4d2f76e45814a28c8e3b25f94962c964aef5e50aa28d8ea2d1f415dc632046",
+    "matchesDeployed": true,
+    "deployedFrom": "17fe193",
+    "deployedAt": "Dec-15-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
