@@ -486,11 +486,11 @@
   },
   "Buyback": {
     "proxy": "0x4685CAC8d040554d7CEDc9329cDcA3c01CD04194",
-    "impl": "0x5f8a32A7f15eD0677bD907FaC59885A26628D17C",
-    "buildHash": "0x8c7ef858c15aac93ee10452eccba42ff9aa1e7757aca7b3c8361826d9635dff1",
+    "impl": "0x8b6886277E4069Fd398ADb1E35E3C969C169Cdea",
+    "buildHash": "0xa54a7bb3dcd1d0476ff2db44cc1b75ac7e436d0c6918c76a6b8d86a287841437",
     "matchesDeployed": true,
-    "deployedFrom": "8d1063e",
-    "deployedAt": "Oct-27-2026",
+    "deployedFrom": "70ec825",
+    "deployedAt": "Dec-15-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
