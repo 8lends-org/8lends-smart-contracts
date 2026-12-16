@@ -9,6 +9,7 @@ import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import "../interfaces/protocol/IManagerRegistry.sol";
+import "../interfaces/protocol/IVault.sol";
 
 /**
  * @title Buyback
@@ -54,6 +55,7 @@ contract Buyback is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentran
     event PrivilegedPriceSet(uint256 price);
     event PrivilegedSet(address indexed account, bool status);
     event Withdrawn(address indexed asset, address indexed to, uint256 amount);
+    event Contributed(address indexed vault, uint256 amount);
 
     error ZeroAddress();
     error ZeroAmount();
@@ -145,6 +147,28 @@ contract Buyback is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentran
     /// @dev The pool mark is put back as it was found, so a recipient that already had one keeps
     ///      it afterwards.
     function withdraw(address _asset, address _to, uint256 _amount) external onlyOwner {
+        _withdraw(_asset, _to, _amount);
+    }
+
+    /// @notice Withdraws the whole balance of the asset.
+    function withdrawAll(address _asset, address _to) external onlyOwner {
+        _withdraw(_asset, _to, IERC20(_asset).balanceOf(address(this)));
+    }
+
+    /// @notice Pays the whole USDC balance into the vault as backing. A plain transfer would not
+    ///         count: the vault takes backing only through `contribute`.
+    function contributeAll(address _vault) external onlyOwner nonReentrant {
+        if (_vault == address(0)) revert ZeroAddress();
+        uint256 amount = usdc.balanceOf(address(this));
+        if (amount == 0) revert ZeroAmount();
+
+        usdc.forceApprove(_vault, amount);
+        IVault(_vault).contribute(amount);
+
+        emit Contributed(_vault, amount);
+    }
+
+    function _withdraw(address _asset, address _to, uint256 _amount) private {
         if (_to == address(0)) revert ZeroAddress();
         if (_amount == 0) revert ZeroAmount();
 

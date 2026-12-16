@@ -67,6 +67,13 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "TreasuryLending",
     configKeyImpl: "TreasuryLending_impl",
   },
+  TreasurySales: {
+    useProxy: true,
+    initializer: "initialize",
+    getProxyArgs: () => [],
+    configKey: "TreasurySales",
+    configKeyImpl: "TreasurySales_impl",
+  },
   Lending8: {
     useProxy: true,
     initializer: "initialize",
@@ -137,66 +144,80 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "Market",
     configKeyImpl: "Market_impl",
   },
-  LimitedSeller: {
+  // ── vault and seller ───────────────────────────────────────────────────────
+  //
+  // Deploy order: TreasurySales -> Vault -> SupplyReserve -> Seller. Seller is initialised with
+  // the other three, so it goes last. Wiring, ownership and the Fundraise upgrade are separate
+  // owner calls, not part of these deploys.
+
+  Vault: {
     useProxy: true,
     initializer: "initialize",
     getProxyArgs: (config) => {
-      if (
-        !config.Fundraise ||
-        !config.ManagerRegistry ||
-        !config.uniswapV2Router ||
-        !config.USDC ||
-        !config.Token
-      ) {
-        console.log("Fundraise:", config.Fundraise);
-        console.log("ManagerRegistry:", config.ManagerRegistry);
-        console.log("uniswapV2Router:", config.uniswapV2Router);
-        console.log("USDC:", config.USDC);
-        console.log("token:", config.Token);
+      const needed = ["Token", "USDC", "ManagerRegistry", "Fundraise"];
+      const missing = needed.filter((k) => !config[k]);
+      if (missing.length > 0) throw new Error(`Missing in config: ${missing.join(", ")}`);
+      // The Fundraise proxy, not its implementation: sellFor accepts only this caller.
+      return [config.Token, config.USDC, config.ManagerRegistry, config.Fundraise];
+    },
+    configKey: "Vault",
+    configKeyImpl: "Vault_impl",
+  },
+  // Not upgradeable and the token is immutable. A wrong deploy is fixed by a new reserve and
+  // pulling the inventory into it, so check the token address before confirming.
+  SupplyReserve: {
+    useProxy: false,
+    getConstructorArgs: (config) => {
+      if (!config.Token) throw new Error("Token required in config");
+      return [config.Token];
+    },
+    configKey: "SupplyReserve",
+  },
+  // The signer and the multiplier are launch parameters to be approved, so neither has a default:
+  // a placeholder here would become the live price or the live purchase key.
+  Seller: {
+    useProxy: true,
+    initializer: "initialize",
+    getProxyArgs: (config) => {
+      const needed = ["ManagerRegistry", "Token", "USDC", "Vault", "SupplyReserve", "TreasurySales"];
+      const missing = needed.filter((k) => !config[k]);
+      if (missing.length > 0) {
+        throw new Error(`Missing in config: ${missing.join(", ")} (deploy TreasurySales, Vault, SupplyReserve first)`);
+      }
+
+      const signer = process.env.SELLER_TRUSTED_SIGNER?.trim();
+      if (!signer || !ethers.isAddress(signer)) {
+        throw new Error(`SELLER_TRUSTED_SIGNER="${signer ?? ""}" is not an address. Set the approved purchase signing key's address.`);
+      }
+
+      const multiplier = process.env.SELLER_PRICE_MULTIPLIER?.trim();
+      if (!multiplier || !/^\d+$/.test(multiplier) || BigInt(multiplier) < 1_000_000n) {
         throw new Error(
-          "Fundraise, ManagerRegistry, uniswapV2Router, USDC, token required in config"
+          `SELLER_PRICE_MULTIPLIER="${multiplier ?? ""}" must be an integer in 1e6 basis points, ` +
+            `at least 1000000 (1.1 = 1100000, 1.2 = 1200000, 1.5 = 1500000).`
         );
       }
-      const percent = process.env.LIMITED_SELLER_PERCENT ?? "60000"; // 6% in 1e6 basis points
+
+      console.log("Seller trusted signer:", signer);
+      console.log("Seller price multiplier:", multiplier, `(${Number(multiplier) / 1e6}x the floor)`);
       return [
-        config.Fundraise,
-        config.uniswapV2Router,
-        config.USDC,
-        config.Token,
-        percent,
         config.ManagerRegistry,
+        config.Token,
+        config.USDC,
+        config.Vault,
+        config.SupplyReserve,
+        config.TreasurySales,
+        signer,
+        multiplier,
       ];
     },
-    configKey: "LimitedSeller",
-    configKeyImpl: "LimitedSeller_impl",
-  },
-  Buyback: {
-    useProxy: true,
-    initializer: "initialize",
-    // Deployed closed. A zero price makes sell() revert, so the contract can be funded and marked
-    // as a pool days ahead of the exchange window; BUYBACK_PRICE opens it at deploy, setPrice any
-    // time after. A default price here would turn into a live offer the moment the mark lands.
-    getProxyArgs: (config) => {
-      if (!config.ManagerRegistry || !config.Token || !config.USDC) {
-        throw new Error("ManagerRegistry, token, USDC required in config");
-      }
-      const price = process.env.BUYBACK_PRICE?.trim() || "0";
-      if (!/^\d+$/.test(price)) {
-        throw new Error(
-          `BUYBACK_PRICE="${price}" is not a non-negative integer in USDC's 6 decimals ` +
-            `(20000 = $0.02 per token; 0 leaves the buyback closed).`
-        );
-      }
-      console.log("Buyback price:", price === "0" ? "0 (closed, open it with setPrice)" : price);
-      return [config.ManagerRegistry, config.Token, config.USDC, price];
-    },
-    configKey: "Buyback",
-    configKeyImpl: "Buyback_impl",
+    configKey: "Seller",
+    configKeyImpl: "Seller_impl",
   },
   Token: {
     useProxy: false,
     getConstructorArgs: () => [],
-    configKey: "token",
+    configKey: "Token",
   },
   AdaptiveCurveIrm: {
     useProxy: false,

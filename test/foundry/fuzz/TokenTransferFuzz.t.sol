@@ -38,19 +38,6 @@ contract TokenTransferFuzzTest is Setup {
         assertEq(token.balanceOf(pool), amount);
     }
 
-    /// @notice Transfer to rewardSystem always succeeds when buying disabled
-    function testFuzz_transfer_allowedToRewardSystem(uint256 amount) public {
-        amount = bound(amount, 1, 10_000e18);
-
-        vm.prank(owner);
-        token.mint(investor, amount);
-
-        vm.prank(investor);
-        token.transfer(address(rewardSystem), amount);
-
-        assertEq(token.balanceOf(address(rewardSystem)), amount);
-    }
-
     /// @notice Transfer to any address succeeds when buying enabled
     function testFuzz_transfer_allowedWhenBuyingEnabled(address recipient, uint256 amount) public {
         vm.assume(recipient != address(0));

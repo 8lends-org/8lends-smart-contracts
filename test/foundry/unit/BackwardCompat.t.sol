@@ -2,38 +2,16 @@
 pragma solidity ^0.8.23;
 
 import "../Setup.sol";
-import {LimitedSeller} from "../../../contracts/core/LimitedSeller.sol";
 import {MockOracle} from "../../../contracts/mocks/MockOracle.sol";
 
 /// @title Backward-Compatibility Tests
 /// @notice Verifies that old functions (current front/back) continue to work
 ///         after upgrade, new V2 functions work correctly, and both don't conflict.
 contract BackwardCompatTest is Setup {
-    LimitedSeller public limitedSeller;
-
     uint256 pid; // default project
 
     function setUp() public override {
         super.setUp();
-
-        // ── Deploy LimitedSeller (UUPS proxy) ──
-        vm.startPrank(owner);
-        {
-            LimitedSeller impl = new LimitedSeller();
-            bytes memory initData = abi.encodeCall(
-                LimitedSeller.initialize,
-                (address(fundraise), address(mockRouter), address(usdc), address(token), 60_000, address(managerRegistry))
-            );
-            ERC1967Proxy proxy = new ERC1967Proxy(address(impl), initData);
-            limitedSeller = LimitedSeller(address(proxy));
-        }
-
-        // Connect LimitedSeller to Fundraise
-        fundraise.setLimitedSeller(address(limitedSeller));
-
-        // Register limitedSeller as pool so token transfers work
-        managerRegistry.setPoolStatus(address(limitedSeller), true);
-        vm.stopPrank();
 
         // Create a default project
         pid = _createProject(10_000e6, 50_000e6);
@@ -206,132 +184,6 @@ contract BackwardCompatTest is Setup {
 
         uint256 startTime = rewardSystem.projectVestingStartTime(newPid);
         assertGt(startTime, 0, "vesting did not start");
-    }
-
-    // ═══════════════════════════════════════════════════════════════════
-    //  SECTION 8: LimitedSeller — earnedLimits migration
-    // ═══════════════════════════════════════════════════════════════════
-
-    function test_limitedSeller_legacy_fallback_when_earnedLimit_zero() public {
-        // Invest and fund project so investor has funded investments
-        _investAs(investor, pid, 10_000e6, inviter);
-        _fundProject(pid);
-
-        // earnedLimitUsdc should be > 0 because addEarnedLimit was called during invest
-        // But let's test a user who invested before upgrade (no earnedLimitUsdc)
-        // We simulate by using investor2 who has funded investment but no earnedLimit
-
-        // Transfer investment to investor2 via market mock (or just check directly)
-        // Actually, investor already has earnedLimitUsdc from addEarnedLimit.
-        // Let's create a scenario: investor2 has investorInfo but no earnedLimitUsdc
-
-        // We need to invest as investor2 via old method that doesn't call addEarnedLimit
-        // The old investUpdate still calls _invest which calls addEarnedLimit if limitedSeller is set.
-        // So we need to test the scenario where limitedSeller was deployed AFTER investments.
-
-        // Scenario: disconnect limitedSeller, invest, reconnect
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(0)); // disconnect
-
-        uint256 pid2 = _createProject(10_000e6, 50_000e6);
-        _investAs(investor2, pid2, 10_000e6, inviter);
-        _fundProject(pid2);
-
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(limitedSeller)); // reconnect
-
-        // investor2 has funded investment but earnedLimitUsdc == 0 (pre-upgrade user)
-        assertEq(limitedSeller.earnedLimitUsdc(investor2), 0, "Pre-upgrade user should have 0 earnedLimit");
-
-        // estimateAvailableBuy should fall back to legacy calculation
-        uint256[] memory pids = new uint256[](1);
-        pids[0] = pid2;
-        LimitedSeller.EstimateResult memory result = limitedSeller.estimateAvailableBuy(investor2, pids);
-
-        // Legacy: fundedProjectsInvestedTotal * percent / BASIS_POINTS
-        // = 10_000e6 * 60_000 / 1_000_000 = 600e6
-        assertEq(result.fundedProjectsInvestedTotal, 10_000e6, "Legacy: wrong total invested");
-        assertEq(result.availableBuyTokensInUSDC, 0, "purchases are closed");
-    }
-
-    function test_limitedSeller_migrateEarnedLimits() public {
-        // Simulate pre-upgrade users with no earnedLimitUsdc
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(0));
-
-        uint256 pid2 = _createProject(10_000e6, 50_000e6);
-        _investAs(investor, pid2, 10_000e6, inviter);
-        _investAs(investor2, pid2, 8_000e6, address(0));
-        _fundProject(pid2);
-
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(limitedSeller));
-
-        // Both users have 0 earnedLimit
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 0);
-        assertEq(limitedSeller.earnedLimitUsdc(investor2), 0);
-
-        // Owner migrates earned limits (calculated off-chain from historical data)
-        address[] memory users = new address[](2);
-        users[0] = investor;
-        users[1] = investor2;
-        uint256[] memory limits = new uint256[](2);
-        limits[0] = 600e6;  // 10_000 * 6%
-        limits[1] = 480e6;  // 8_000 * 6%
-
-        vm.prank(owner);
-        limitedSeller.migrateEarnedLimits(users, limits);
-
-        // Verify migrated values
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 600e6, "Migration: investor limit wrong");
-        assertEq(limitedSeller.earnedLimitUsdc(investor2), 480e6, "Migration: investor2 limit wrong");
-
-        // After migration, estimateAvailableBuy uses earnedLimitUsdc (not legacy calc)
-        uint256[] memory pids = new uint256[](1);
-        pids[0] = pid2;
-        LimitedSeller.EstimateResult memory result = limitedSeller.estimateAvailableBuy(investor, pids);
-        assertEq(result.availableBuyTokensInUSDC, 0, "purchases are closed");
-    }
-
-
-    function test_limitedSeller_addEarnedLimit_on_new_investment() public {
-        // Invest — should automatically accrue earnedLimit via addEarnedLimit
-        _investAs(investor, pid, 10_000e6, inviter);
-
-        // earnedLimit = investedAmount * percent / BASIS_POINTS = 10_000e6 * 60_000 / 1_000_000 = 600e6
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 600e6, "addEarnedLimit: wrong accrued limit");
-
-        // Second investment adds more
-        _investAs(investor, pid, 5_000e6, address(0));
-        // += 5_000e6 * 60_000 / 1_000_000 = 300e6 → total 900e6
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 900e6, "addEarnedLimit: second invest wrong");
-    }
-
-    function test_limitedSeller_migration_then_new_invest_accumulates() public {
-        // Pre-upgrade user with migrated limit
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(0));
-
-        uint256 pid2 = _createProject(10_000e6, 50_000e6);
-        _investAs(investor, pid2, 10_000e6, inviter);
-
-        vm.prank(owner);
-        fundraise.setLimitedSeller(address(limitedSeller));
-
-        // Migrate historical limit
-        address[] memory users = new address[](1);
-        users[0] = investor;
-        uint256[] memory limits = new uint256[](1);
-        limits[0] = 600e6;
-        vm.prank(owner);
-        limitedSeller.migrateEarnedLimits(users, limits);
-
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 600e6);
-
-        // New investment accrues on top of migrated limit
-        _investAs(investor, pid2, 5_000e6, address(0));
-        // += 5_000e6 * 60_000 / 1_000_000 = 300e6 → total 900e6
-        assertEq(limitedSeller.earnedLimitUsdc(investor), 900e6, "Migration + new invest: wrong total");
     }
 
     // ═══════════════════════════════════════════════════════════════════

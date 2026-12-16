@@ -14,7 +14,7 @@ dotenv.config();
  *          npx hardhat run scripts/prepare-safe-tx.ts --network <network>
  *
  * ADDRESS=0x…  overrides the config lookup, for contracts whose config key differs from the
- *              artifact name (the 8LNDS token is `token` in the config, `Token` as an artifact).
+ *              artifact name.
  * CALLS='[{"method":"mint","args":[…]}, …]'  puts several calls into one batch; `method` may be
  *              omitted to reuse METHOD. Overrides ARGS when present. A call may name its own
  *              `contract`, for upgrades that must go live together; CONTRACT is then the default.

@@ -25,6 +25,7 @@ export const IMPL_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3
  */
 const IMMUTABLES: Record<string, (config: any) => (string | null | undefined)[]> = {
   AdaptiveCurveIrm: (config) => [config.Lending8],
+  SupplyReserve: (config) => [config.Token],
   MandateEscrowV1: (config) => [
     config.USDC,
     config.Fundraise,
