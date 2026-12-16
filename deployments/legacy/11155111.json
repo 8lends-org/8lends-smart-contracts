@@ -25,5 +25,26 @@
     },
     "retiredAt": "Oct-29-2026",
     "reason": "Retired together with the Base deployment, whose Uniswap 8LNDS/USDC pool has been closed."
+  },
+  "Buyback": {
+    "proxy": "0x4685CAC8d040554d7CEDc9329cDcA3c01CD04194",
+    "impl": "0xB1FCA83751d6726033cE8f799Fab40A90E5f934a",
+    "buildHash": "0x2b57497f5c928f57b3426e0b52f036329f8ad08ea8847993c6fab69658dfa236",
+    "matchesDeployed": true,
+    "deployedFrom": "9e9ca6a",
+    "deployedAt": "Dec-15-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Dec-16-2026",
+    "reason": "Testnet copy of the Base buyback, superseded by the vault."
   }
 }

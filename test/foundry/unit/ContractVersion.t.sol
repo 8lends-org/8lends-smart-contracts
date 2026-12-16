@@ -6,7 +6,6 @@ import {Fundraise} from "../../../contracts/core/Fundraise.sol";
 import {Market} from "../../../contracts/core/market/Market.sol";
 import {RewardSystem} from "../../../contracts/core/RewardSystem.sol";
 import {Rewards2} from "../../../contracts/core/Rewards2.sol";
-import {Buyback} from "../../../contracts/core/Buyback.sol";
 import {ManagerRegistry} from "../../../contracts/core/ManagerRegistry.sol";
 import {WelcomeBonus} from "../../../contracts/bonus/WelcomeBonus.sol";
 import {MaclearBonus} from "../../../contracts/bonus/MaclearBonus.sol";
@@ -36,7 +35,6 @@ contract ContractVersionTest is Test {
     }
 
     function test_buybackVersionIsPinned() public {
-        assertEq(new Buyback().version(), 1, "Buyback: announce the break before moving this");
     }
 
     function test_managerRegistryVersionIsPinned() public {

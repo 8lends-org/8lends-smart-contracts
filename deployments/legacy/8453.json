@@ -25,5 +25,26 @@
     },
     "retiredAt": "Oct-29-2026",
     "reason": "Buys 8LNDS through the Uniswap 8LNDS/USDC pool on Base, which has been closed."
+  },
+  "Buyback": {
+    "proxy": "0x390F9c72a95801AEA9eAE7C9f4d1ae979cE1C715",
+    "impl": "0x9E638bf61e2a7F4E66bE0d0F2699F8137E72D025",
+    "buildHash": "0x2b57497f5c928f57b3426e0b52f036329f8ad08ea8847993c6fab69658dfa236",
+    "matchesDeployed": true,
+    "deployedFrom": "9e9ca6a",
+    "deployedAt": "Dec-16-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Dec-16-2026",
+    "reason": "Bought 8LNDS off holders at an owner-set price until the vault existed. Closed and emptied at the phase 2 launch: 3M 8LNDS to the Safe, the rest to SupplyReserve, the USDC into the vault as backing."
   }
 }
