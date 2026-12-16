@@ -449,11 +449,11 @@
   },
   "EasyStart": {
     "proxy": "0xdcBAaeE7da418Dc62FA3ae99C2ac5698B07FE1DE",
-    "impl": "0xB4816F3F741478A01Be7187C418E1eDa324442a5",
-    "buildHash": "0xd62dae7ce452086ec7355838785744e0efc5778267a3b42e0e15a83ee58bd223",
+    "impl": "0x55f91B1c48E2759fc310B81014cF462974917b72",
+    "buildHash": "0x69384ee44a0335e171289e39f8902788cbde91d38553d5eedc60f7fe4bd5ea3e",
     "matchesDeployed": true,
-    "deployedFrom": "205e8ee",
-    "deployedAt": "Oct-22-2026",
+    "deployedFrom": "9b86a17",
+    "deployedAt": "Dec-16-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
