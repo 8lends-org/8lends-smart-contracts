@@ -94,15 +94,17 @@ contract KycLessInvestableTest is Setup {
         // GAP-047: consistent with actual investFromEscrow (both reject same overflows)
         uint256 pid = _createProject(100e6, 10_000e6);
 
-        // Pre-invest 400 USDC via direct path
-        _investAs(investor, pid, 400e6, inviter);
+        // Pre-invest 400 USDC through the escrow
+        AmlEscrow escrow = _createEscrow(investor);
+        uint256 first = _escrowInvest(escrow, investor, pid, 400e6, inviter);
+        vm.prank(backend);
+        escrowFactory.approveInvest(investor, first);
 
         // kycLessInvestable for 101 should return false
         bool result = fundraise.kycLessInvestable(pid, investor, 101e6);
         assertFalse(result, "kycLessInvestable should return false for 101 when at 400");
 
         // Actual investFromEscrow should also revert
-        AmlEscrow escrow = _createEscrow(investor);
         uint256 reqId = _escrowInvest(escrow, investor, pid, 101e6, inviter);
 
         vm.prank(backend);

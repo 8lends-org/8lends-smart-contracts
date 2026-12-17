@@ -29,6 +29,21 @@ contract FundraiseUpgradeAmlTest is Setup {
         fundraise.setAmlGateway(address(escrowFactory));
     }
 
+    /// @dev The one path that counts: an escrow request the backend approves.
+    function _kycLessInvest(address _user, uint256 _pid, uint256 _amount) internal {
+        vm.prank(_user);
+        AmlEscrow esc = AmlEscrow(escrowFactory.createEscrow(_user));
+        vm.prank(owner);
+        usdc.mint(_user, _amount);
+        vm.prank(_user);
+        usdc.approve(address(esc), _amount);
+        uint256 reqId = esc.getRequestCount();
+        vm.prank(_user);
+        esc.invest(_pid, _amount, inviter);
+        vm.prank(backend);
+        escrowFactory.approveInvest(_user, reqId);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // GAP-063: upgrade preserves allTimeInvestedUSD
     // ─────────────────────────────────────────────────────────────────────────
@@ -36,7 +51,7 @@ contract FundraiseUpgradeAmlTest is Setup {
     function test_GAP063_upgradePreserves_allTimeInvestedUSD() public {
         // GAP-063: upgrade preserves allTimeInvestedUSD
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 300e6, inviter);
+        _kycLessInvest(investor, pid, 300e6);
 
         uint256 usdBefore = fundraise.allTimeInvestedUSD(investor);
         assertEq(usdBefore, 300e6);
@@ -68,57 +83,22 @@ contract FundraiseUpgradeAmlTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-065: upgrade preserves maxPriceAge
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP065_upgradePreserves_maxPriceAge() public {
-        // GAP-065: upgrade preserves maxPriceAge
-        vm.prank(owner);
-        fundraise.setMaxPriceAge(7200);
-
-        uint256 ageBefore = fundraise.maxPriceAge();
-        assertEq(ageBefore, 7200);
-
-        Fundraise newImpl = new Fundraise();
-        vm.prank(owner);
-        fundraise.upgradeToAndCall(address(newImpl), "");
-
-        assertEq(fundraise.maxPriceAge(), ageBefore, "maxPriceAge must be preserved");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
     // GAP-066: storage slot verification
     // ─────────────────────────────────────────────────────────────────────────
 
     function test_GAP066_storageSlotVerification() public {
-        // GAP-066: storage slot verification (vm.load slot positions)
-        // Set values
+        uint256 pid = _createProject(100e6, 10_000e6);
+        _kycLessInvest(investor, pid, 100e6);
+
         vm.prank(owner);
         fundraise.setOracle(address(mockOracle));
-        vm.prank(owner);
-        fundraise.setMaxPriceAge(3600);
 
-        uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 100e6, inviter);
-
-        // Upgrade
         Fundraise newImpl = new Fundraise();
         vm.prank(owner);
         fundraise.upgradeToAndCall(address(newImpl), "");
 
-        // Verify via public getters (functional verification)
         assertEq(fundraise.oracle(), address(mockOracle), "oracle slot preserved");
-        assertEq(fundraise.maxPriceAge(), 3600, "maxPriceAge slot preserved");
         assertEq(fundraise.allTimeInvestedUSD(investor), 100e6, "allTimeInvestedUSD mapping preserved");
         assertEq(fundraise.amlGateway(), address(escrowFactory), "amlGateway slot preserved");
-
-        // Verify raw storage slots for non-mapping values
-        // oracle is at a known storage slot — load it and verify
-        // The exact slot depends on declaration order. Let's verify by reading the slot
-        // that corresponds to the oracle public variable.
-        // Instead of hardcoding slots, we verify the state is accessible post-upgrade,
-        // which proves storage layout compatibility.
-        assertTrue(fundraise.oracle() != address(0), "oracle accessible post-upgrade");
-        assertTrue(fundraise.maxPriceAge() > 0, "maxPriceAge accessible post-upgrade");
     }
 }

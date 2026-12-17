@@ -5,9 +5,7 @@ import "forge-std/Test.sol";
 import "../Setup.sol";
 import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
 import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
-import {IAmlEscrow} from "../../../contracts/interfaces/protocol/IAmlEscrow.sol";
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
-import "../mocks/MockUSDC.sol";
 
 contract AllTimeInvestedUSDTest is Setup {
     AmlEscrow public escrowImpl;
@@ -31,19 +29,48 @@ contract AllTimeInvestedUSDTest is Setup {
         fundraise.setAmlGateway(address(escrowFactory));
     }
 
+    /// @dev The one path that counts: an escrow request the backend approves.
+    function _kycLessInvest(address _user, uint256 _pid, uint256 _amount) internal {
+        address existing = escrowFactory.getEscrowAddress(_user);
+        AmlEscrow esc;
+        if (existing.code.length == 0) {
+            vm.prank(_user);
+            esc = AmlEscrow(escrowFactory.createEscrow(_user));
+        } else {
+            esc = AmlEscrow(existing);
+        }
+        vm.prank(owner);
+        usdc.mint(_user, _amount);
+        vm.prank(_user);
+        usdc.approve(address(esc), _amount);
+        uint256 reqId = esc.getRequestCount();
+        vm.prank(_user);
+        esc.invest(_pid, _amount, inviter);
+        vm.prank(backend);
+        escrowFactory.approveInvest(_user, reqId);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-010: _invest via investUpdateV2: allTimeInvestedUSD incremented
+    // GAP-010: investFromEscrow increments allTimeInvestedUSD; a direct invest does not
     // ─────────────────────────────────────────────────────────────────────────
 
-    function test_GAP010_investUpdateV2_incrementsAllTimeInvestedUSD() public {
-        // GAP-010: _invest via investUpdateV2: allTimeInvestedUSD incremented
+    function test_GAP010_escrowInvest_incrementsAllTimeInvestedUSD() public {
         uint256 pid = _createProject(100e6, 10_000e6);
 
         assertEq(fundraise.allTimeInvestedUSD(investor), 0, "should start at 0");
 
-        _investAs(investor, pid, 300e6, inviter);
+        _kycLessInvest(investor, pid, 300e6);
 
         assertEq(fundraise.allTimeInvestedUSD(investor), 300e6, "allTimeInvestedUSD should be 300e6");
+    }
+
+    /// @dev The cap is for investors without KYC only, so a KYC investment leaves it alone.
+    function test_GAP010_directInvest_doesNotCount() public {
+        uint256 pid = _createProject(100e6, 10_000e6);
+
+        _investAs(investor, pid, 300e6, inviter);
+
+        assertEq(fundraise.allTimeInvestedUSD(investor), 0);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -53,7 +80,7 @@ contract AllTimeInvestedUSDTest is Setup {
     function test_GAP012_withdrawInvestment_decrementsAllTimeInvestedUSD() public {
         // GAP-012: withdrawInvestment: allTimeInvestedUSD decremented correctly
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 300e6, inviter);
+        _kycLessInvest(investor, pid, 300e6);
         assertEq(fundraise.allTimeInvestedUSD(investor), 300e6);
 
         // Cancel the project
@@ -73,9 +100,8 @@ contract AllTimeInvestedUSDTest is Setup {
 
     function test_GAP013_withdrawInvestment_underflowProtection() public {
         // GAP-013: withdrawInvestment: underflow protection — allTimeInvestedUSD < usdValue → clamp to 0
-        // Invest with oracle set (so _tryToUSD uses oracle price), then remove oracle before withdraw
-        // so that at withdraw time _tryToUSD returns the amount 1:1 which may be > allTimeInvestedUSD
-        // Actually, simpler: invest with oracle giving low price, then change price to high before withdraw.
+        // Invest at a low oracle price, then raise it before the withdrawal, so the withdrawal is
+        // worth more USD than was counted in.
 
         // Step 1: Set oracle with low price (0.5 USD = 5e7 in 8 decimals)
         vm.startPrank(owner);
@@ -84,7 +110,7 @@ contract AllTimeInvestedUSDTest is Setup {
         mockOracle.setPrice(address(usdc), 5e7); // 0.5 USD
 
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 300e6, inviter);
+        _kycLessInvest(investor, pid, 300e6);
 
         // allTimeInvestedUSD = mulDiv(300e6, 5e7 * 1e6, 10^14) = mulDiv(300e6, 5e13, 1e14) = 150e6
         assertEq(fundraise.allTimeInvestedUSD(investor), 150e6, "should be 150e6 at 0.5 price");
@@ -116,7 +142,7 @@ contract AllTimeInvestedUSDTest is Setup {
         // Invest at price = 1 USD
         mockOracle.setPrice(address(usdc), 1e8);
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 200e6, inviter);
+        _kycLessInvest(investor, pid, 200e6);
         assertEq(fundraise.allTimeInvestedUSD(investor), 200e6);
 
         // Change price to 0.8 USD before withdraw
@@ -140,11 +166,12 @@ contract AllTimeInvestedUSDTest is Setup {
     function test_GAP016_transferPosition_allTimeInvestedUSD_notAffected() public {
         // GAP-016: transferPosition: same — allTimeInvestedUSD not affected
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 300e6, inviter);
+        _kycLessInvest(investor, pid, 300e6);
         _investAs(investor2, pid, 9700e6, inviter);
         _fundProject(pid);
 
         uint256 usdBefore = fundraise.allTimeInvestedUSD(investor);
+        assertEq(usdBefore, 300e6);
 
         address market = makeAddr("market2");
         vm.prank(owner);

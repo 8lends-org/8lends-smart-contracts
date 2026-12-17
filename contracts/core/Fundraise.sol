@@ -79,7 +79,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     error NotMandateOf(address investor, address caller);
     error ProjectIsRouted(uint256 projectId);
     error ProjectNotRouted(uint256 projectId);
-    error StalePriceData();
     error ProjectPayoutExceedsRepaid();
 
     event ProjectCreated(uint256 indexed projectId, address borrower, uint256 projectHash);
@@ -208,14 +207,14 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     /// @notice Authorized AML gateway (EscrowFactory) that can call investFromEscrow
     address public amlGateway;
 
-    /// @notice Net invested USD by investor (incremented on invest, decremented on withdrawal).
-    /// @dev Used to enforce MAX_KYC_LESS_INVEST_USD cap for escrow (KYC-less) investments.
+    /// @notice Net USD invested without KYC, through investFromEscrow; a withdrawal takes it back.
+    /// @dev The MAX_KYC_LESS_INVEST_USD cap reads it. Other investments do not count.
     mapping(address => uint256) public allTimeInvestedUSD;
 
     address public oracle;
 
-    /// @notice Maximum acceptable oracle price age in seconds (0 = staleness check disabled)
-    uint256 public maxPriceAge;
+    /// @dev Slot held. Staleness is the oracle's call now: it drops a stale source itself.
+    uint256 private __deprecated_maxPriceAge;
 
     /// @notice Cumulative amount claimed by all investors per project.
     /// @dev Defense-in-depth solvency backstop: claim() enforces this never exceeds totalRepaid.
@@ -321,11 +320,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
         if (project.totalInvested + _amount > project.hardCap) revert InvestmentExceedsHardCap();
 
-        uint256 _usdValue = _tryToUSD(_amount, address(project.innerStruct.loanToken));
-        if (_usdValue > 0) {
-            allTimeInvestedUSD[_investor] += _usdValue;
-        }
-
         project.innerStruct.loanToken.safeTransferFrom(msg.sender, address(this), _amount);
 
         if (rewardSystem != address(0)) {
@@ -378,6 +372,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         if (allTimeInvestedUSD[_investor] + amountInUSD > MAX_KYC_LESS_INVEST_USD) {
             revert KycLessLimitExceeded();
         }
+        allTimeInvestedUSD[_investor] += amountInUSD;
 
         _invest(_investor, _pid, _amount, _inviter);
     }
@@ -910,12 +905,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit AmlGatewayUpdated(oldGateway, _amlGateway);
     }
 
-    /// @notice Set maximum acceptable oracle price age (0 = disabled)
-    /// @param _maxPriceAge Max age in seconds
-    function setMaxPriceAge(uint256 _maxPriceAge) external onlyOwner {
-        maxPriceAge = _maxPriceAge;
-    }
-
     /// @notice Validate project struct invariants
     function _validateProject(Project memory _project) internal pure {
         if (_project.totalInvested != 0) revert TotalInvestedMustBeZero();
@@ -1027,53 +1016,34 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     /// @notice Best-effort USD conversion for bookkeeping: the oracle's answer when it has one, otherwise 1:1.
     /// @dev loanToken is always USDC (6 decimals, the same scale as BASIS_POINTS), so 1:1 is a safe fallback.
-    ///      Used in _invest and withdrawInvestment so that an unknown price never blocks investing or a refund.
+    ///      Used in withdrawInvestment so that an unknown price never blocks a refund.
     ///      The KYC-less cap uses _toUSD instead: there an unknown price must refuse.
     function _tryToUSD(uint256 _amount, address _loanToken) internal view returns (uint256) {
         if (oracle != address(0)) {
-            (uint256 usd, PriceStatus status) = _oracleToUSD(_amount, _loanToken);
-            if (status == PriceStatus.Ok) return usd;
+            uint256 usd = _oracleToUSD(_amount, _loanToken);
+            if (usd != 0) return usd;
         }
         return _amount;
     }
 
     /// @notice Convert token amount to USD in Fundraise scale (BASIS_POINTS = 1 USD = 1_000_000).
-    /// @dev Without an oracle, 1:1: loanToken is always USDC. With one, an unknown or stale price reverts.
+    /// @dev Without an oracle, 1:1: loanToken is always USDC. With one, no price reverts.
     function _toUSD(uint256 _amount, address _loanToken) internal view returns (uint256) {
         if (oracle == address(0)) return _amount;
-        (uint256 usd, PriceStatus status) = _oracleToUSD(_amount, _loanToken);
-        if (status == PriceStatus.Zero) revert LoanTokenPriceZero();
-        if (status == PriceStatus.Stale) revert StalePriceData();
+        uint256 usd = _oracleToUSD(_amount, _loanToken);
+        if (usd == 0) revert LoanTokenPriceZero();
         return usd;
     }
 
-    enum PriceStatus { Ok, Zero, Stale }
-
-    /// @dev Oracle conversion with the outcome as a status, so callers choose between reverting and a fallback.
-    function _oracleToUSD(uint256 _amount, address _loanToken) internal view returns (uint256, PriceStatus) {
-        IOracle.PriceResult memory loanPriceResult = IOracle(oracle).getPrice(_loanToken);
-        if (loanPriceResult.price == 0) return (0, PriceStatus.Zero);
-
-        // Staleness guard (opt-in: maxPriceAge > 0). Uniswap is on-chain (always fresh); None has no timestamp.
-        if (maxPriceAge > 0) {
-            uint256 updatedAt;
-            if (loanPriceResult.priceSource == IOracle.PriceSource.Pyth) updatedAt = loanPriceResult.pythUpdatedAt;
-            else if (loanPriceResult.priceSource == IOracle.PriceSource.ChainLink) updatedAt = loanPriceResult.chainLinkUpdatedAt;
-            else updatedAt = block.timestamp;
-            if (updatedAt < block.timestamp && block.timestamp - updatedAt > maxPriceAge) {
-                return (0, PriceStatus.Stale);
-            }
-        }
+    /// @dev Zero when the oracle has no price: a stale source it has already left out.
+    function _oracleToUSD(uint256 _amount, address _loanToken) internal view returns (uint256) {
+        uint256 price = IOracle(oracle).getPrice(_loanToken).price;
+        if (price == 0) return 0;
 
         uint8 priceDecimals = IOracle(oracle).priceDecimals();
         uint8 loanTokenDecimals = IERC20Metadata(_loanToken).decimals();
-        return (
-            Math.mulDiv(
-                _amount,
-                uint256(loanPriceResult.price) * BASIS_POINTS,
-                10 ** (uint256(priceDecimals) + uint256(loanTokenDecimals))
-            ),
-            PriceStatus.Ok
+        return Math.mulDiv(
+            _amount, price * BASIS_POINTS, 10 ** (uint256(priceDecimals) + uint256(loanTokenDecimals))
         );
     }
 

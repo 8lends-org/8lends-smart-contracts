@@ -183,24 +183,19 @@ contract KycLessLimitTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-006: allTimeInvestedUSD from direct investUpdateV2 + escrow invest
+    // GAP-006: a direct invest does not use up the KYC-less limit
     // ─────────────────────────────────────────────────────────────────────────
 
-    function test_GAP006_directInvest_plus_escrow_limitEnforced() public {
-        // GAP-006: investor with allTimeInvestedUSD from direct investUpdateV2 + escrow invest — limit enforced
+    function test_GAP006_directInvest_doesNotUseTheKycLessLimit() public {
         uint256 pid = _createProject(100e6, 10_000e6);
 
-        // Direct invest 400 USDC
         _investAs(investor, pid, 400e6, inviter);
-        assertEq(fundraise.allTimeInvestedUSD(investor), 400e6, "should have 400 USD tracked");
+        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "a direct invest is not counted");
 
-        // Try escrow invest 101 USDC — should exceed 500 limit
         AmlEscrow escrow = _createEscrow(investor);
-        uint256 reqId = _escrowInvest(escrow, investor, pid, 101e6, inviter);
+        _escrowInvestAndApprove(escrow, investor, pid, 101e6, inviter);
 
-        vm.prank(backend);
-        vm.expectRevert(Fundraise.KycLessLimitExceeded.selector);
-        escrowFactory.approveInvest(investor, reqId);
+        assertEq(fundraise.allTimeInvestedUSD(investor), 101e6);
     }
 
     // ─────────────────────────────────────────────────────────────────────────

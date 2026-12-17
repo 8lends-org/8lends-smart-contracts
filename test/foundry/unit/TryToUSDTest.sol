@@ -53,35 +53,47 @@ contract TryToUSDTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-017: _tryToUSD oracle set → returns _toUSD value (> 0)
+    // GAP-017: _tryToUSD oracle set → the refund takes back the oracle's value
     // ─────────────────────────────────────────────────────────────────────────
 
     function test_GAP017_tryToUSD_oracleSet_returnsValue() public {
-        // GAP-017: _tryToUSD: oracle set → returns _toUSD value (> 0)
-        // Tested via investUpdateV2: allTimeInvestedUSD should be > 0
+        uint256 pid = _createProject(100e6, 10_000e6);
+        AmlEscrow escrow = _createEscrow(investor);
+        uint256 reqId = _escrowInvest(escrow, investor, pid, 400e6, inviter);
+        vm.prank(backend);
+        escrowFactory.approveInvest(investor, reqId);
+
+        // At 0.5 USD the refund of 400 USDC is worth 200 USD, so 200 of the 400 stay counted.
         vm.prank(owner);
         fundraise.setOracle(address(mockOracle));
+        mockOracle.setPrice(address(usdc), 5e7);
 
-        uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 100e6, inviter);
+        vm.prank(manager);
+        fundraise.cancelProject(pid);
+        vm.prank(investor);
+        fundraise.withdrawInvestment(pid, investor);
 
-        // With oracle, USDC price = 1e8, so _toUSD(100e6) = 100e6
-        assertGt(fundraise.allTimeInvestedUSD(investor), 0, "allTimeInvestedUSD should be > 0");
-        assertEq(fundraise.allTimeInvestedUSD(investor), 100e6, "should equal 100e6");
+        assertEq(fundraise.allTimeInvestedUSD(investor), 200e6);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-018: _tryToUSD no oracle, USDC → returns _amount
+    // GAP-018: _tryToUSD no oracle, USDC → the refund takes back the amount
     // ─────────────────────────────────────────────────────────────────────────
 
     function test_GAP018_tryToUSD_noOracle_USDC_returnsAmount() public {
-        // GAP-018: _tryToUSD: no oracle, USDC → returns _amount
-        assertEq(fundraise.oracle(), address(0));
-
         uint256 pid = _createProject(100e6, 10_000e6);
-        _investAs(investor, pid, 250e6, inviter);
+        AmlEscrow escrow = _createEscrow(investor);
+        uint256 reqId = _escrowInvest(escrow, investor, pid, 250e6, inviter);
+        vm.prank(backend);
+        escrowFactory.approveInvest(investor, reqId);
+        assertEq(fundraise.allTimeInvestedUSD(investor), 250e6);
 
-        assertEq(fundraise.allTimeInvestedUSD(investor), 250e6, "should be 250e6 (1:1)");
+        vm.prank(manager);
+        fundraise.cancelProject(pid);
+        vm.prank(investor);
+        fundraise.withdrawInvestment(pid, investor);
+
+        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "should be 0 (1:1)");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
