@@ -34,15 +34,16 @@ contract TokenTest is Setup {
         assertEq(token.balanceOf(pool), 100e18);
     }
 
-    function test_transfer_allowedToRewardSystem_whenBuyingDisabled() public {
+    function test_transfer_blockedToTheRewardContracts_whenBuyingDisabled() public {
         vm.prank(owner);
         token.mint(investor, 1000e18);
 
-        // Transfer to RewardSystem should work (it's registered as rewardSystem)
-        vm.prank(investor);
+        vm.startPrank(investor);
+        vm.expectRevert("Token: Buying is disabled");
         token.transfer(address(rewardSystem), 100e18);
-
-        assertEq(token.balanceOf(address(rewardSystem)), 100e18);
+        vm.expectRevert("Token: Buying is disabled");
+        token.transfer(address(rewards2), 100e18);
+        vm.stopPrank();
     }
 
     function test_transfer_allowedToAnyone_whenBuyingEnabled() public {
@@ -74,12 +75,22 @@ contract TokenTest is Setup {
         token.mintReward(attacker, 100e18);
     }
 
-    function test_mintReward_fromRewardSystem() public {
-        // RewardSystem can mint via mintReward
+    function test_mintReward_onlyFromTheLimitedSeller() public {
+        address sale = makeAddr("sale");
+        vm.prank(owner);
+        managerRegistry.setSellerAddress(sale);
+
+        vm.prank(sale);
+        token.mintReward(investor, 100e18);
+        assertEq(token.balanceOf(investor), 100e18);
+
         vm.prank(address(rewardSystem));
+        vm.expectRevert("Token: Not a reward system");
         token.mintReward(investor, 100e18);
 
-        assertEq(token.balanceOf(investor), 100e18);
+        vm.prank(address(rewards2));
+        vm.expectRevert("Token: Not a reward system");
+        token.mintReward(investor, 100e18);
     }
 
     function test_burn_reducesBalance() public {

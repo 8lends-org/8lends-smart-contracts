@@ -16,7 +16,6 @@ contract FundraiseClaimPrecisionTest is Setup {
         // worked around — the subject is the claim arithmetic alone.
         vm.startPrank(owner);
         fundraise.setRewardSystem(address(0));
-        fundraise.setLimitedSeller(address(0));
         vm.stopPrank();
     }
 

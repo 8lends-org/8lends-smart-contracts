@@ -12,8 +12,8 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import "../interfaces/protocol/IManagerRegistry.sol";
 import "../interfaces/protocol/IRewardSystem.sol";
-import "../interfaces/protocol/ILimitedSeller.sol";
 import "../interfaces/protocol/IOracle.sol";
+import "../interfaces/protocol/IVault.sol";
 
 import {IEscrowFactory} from "../interfaces/protocol/IEscrowFactory.sol";
 import {IMandateRouter} from "../mandate/interfaces/IMandateRouter.sol";
@@ -71,6 +71,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     error LoanTokenMustBeSet();
     error LoanTokenPriceZero();
     error KycLessLimitExceeded();
+    error VaultRateAboveMax();
     error NotAmlGateway();
     error LoanTokenNotUsdc();
     error NotAllowed();
@@ -103,10 +104,12 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     event TreasuryUpdated(address treasury);
     event RewardSystemUpdated(address rewardSystem);
     event TrustedSignerUpdated(address signer);
-    event LimitedSellerUpdated(address limitedSeller);
     event AmlGatewayUpdated(address indexed oldGateway, address indexed newGateway);
     event OracleUpdated(address oracle);
     event MandateRouterUpdated(address mandateRouter);
+    event PlatformFeeSplit(uint256 indexed projectId, uint256 toTreasury, uint256 toVault);
+    event VaultContributionSet(uint256 rate);
+    event VaultSet(address indexed vault);
 
     /// @notice Principal returned somewhere other than the investor. Silent when they coincide.
     event InvestmentRefunded(
@@ -131,6 +134,9 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     uint256 public constant BASIS_POINTS = 1000000; // 1% = 10000
     uint256 public constant MAX_KYC_LESS_INVEST_USD = 500 * BASIS_POINTS; // 500_000_000 = 500 USD
+
+    /// @dev A constant rather than a bound the owner can move: what reaches the vault never comes back.
+    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 150_000;
 
     enum Stage {
         ComingSoon,
@@ -180,7 +186,11 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     address public treasury;
     address public managerRegistry;
 
-    uint256 private __deprecated_nonce;
+    /// @notice The share of the platform fee that goes to the vault, in BASIS_POINTS.
+    /// @dev The slot of the old global nonce, which may still hold its last value.
+    ///      `initializeVaultContribution` overwrites it in the upgrade transaction; until then the
+    ///      vault slot below is zero, so nothing is routed whatever this reads.
+    uint256 public vaultContributionRate;
 
     address public trustedSigner;
 
@@ -189,8 +199,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     /// @notice Per-user nonce for replay protection (used by investUpdateV2)
     mapping(address => uint256) public userNonces;
 
-    /// @notice LimitedSeller contract for accruing token-buy limits on invest
-    address public limitedSeller;
+    address public vault;
 
     /// @notice Individual investment positions per (investor, project).
     /// Each invest() call pushes a new entry. Index serves as position ID.
@@ -245,6 +254,16 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
+
+    /// @dev Both reuse old slots, and the rate's still holds the last global nonce, so it has to be
+    ///      written before the vault is: pass this to `upgradeToAndCall`, not as a later call.
+    function initializeVaultContribution(address _vault, uint256 _rate) external reinitializer(2) onlyOwner {
+        if (_rate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
+        vault = _vault;
+        vaultContributionRate = _rate;
+        emit VaultSet(_vault);
+        emit VaultContributionSet(_rate);
+    }
 
     /// @notice Invest, with the backend's approval of this exact investment.
     /// @param _pid Project Id
@@ -319,10 +338,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
             );
         }
 
-        if (limitedSeller != address(0)) {
-            ILimitedSeller(limitedSeller).addEarnedLimit(_investor, _amount);
-        }
-
         project.totalInvested += _amount;
         investorInfo[_investor][_pid].investedAmount += _amount;
         _investorPositions[_investor][_pid].push(InvestorInfo(_amount, 0));
@@ -389,9 +404,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     function withdrawInvestment(uint256 _projectId, address _investor) external {
         address escrow = _routeOf(_investor, _projectId);
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        // On the target, not the address named: on a chain the named one is the wallet that was
-        // taken, and freezing it must not hold money that is already routed somewhere else.
-        _requireNotFrozen(target);
 
         // Clean address: nobody may call for it, the platform included. Flagged: anybody may, and
         // the money still goes where this contract decides. The operator branch is not a
@@ -546,14 +558,29 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         project.innerStruct.stage = Stage.Funded;
         project.innerStruct.fundedTime = block.timestamp;
 
-        if (platformFee > 0) project.innerStruct.loanToken.safeTransfer(treasury, platformFee);
+        uint256 toVault = _contributeToVault(project.innerStruct.loanToken, platformFee);
+        if (platformFee > toVault) project.innerStruct.loanToken.safeTransfer(treasury, platformFee - toVault);
 
         if (rewardSystem != address(0)) {
             IRewardSystem(rewardSystem).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
         }
 
         emit ProjectFunded(_projectId, project.innerStruct.borrower, project.totalInvested, platformFee);
+        emit PlatformFeeSplit(_projectId, platformFee - toVault, toVault);
         emit ProjectStatusChanged(_projectId, uint8(Stage.Funded));
+    }
+
+    /// @dev Through `contribute`: a plain transfer would not count as backing.
+    function _contributeToVault(IERC20 _loanToken, uint256 _platformFee) private returns (uint256 share) {
+        uint256 rate = vaultContributionRate;
+        address target = vault;
+        if (rate == 0 || target == address(0)) return 0;
+
+        share = (_platformFee * rate) / BASIS_POINTS;
+        if (share == 0) return 0;
+
+        _loanToken.approve(target, share);
+        IVault(target).contribute(share);
     }
 
     /// @notice Borrower repays money for a user
@@ -596,7 +623,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     function claim(uint256 _projectId, address _investor) external {
         address escrow = _routeOf(_investor, _projectId);
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        _requireNotFrozen(target);
 
         if (
             msg.sender != _investor && !compromised
@@ -620,7 +646,6 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         if (escrow == address(0)) revert ProjectNotRouted(_projectId);
 
         (address target, bool compromised) = _payoutTarget(_investor, escrow);
-        _requireNotFrozen(target);
         if (
             msg.sender != _investor && !compromised
                 && !IManagerRegistry(managerRegistry).isOperator(msg.sender)
@@ -819,12 +844,16 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     /// @dev Where the money goes, and whether the address was superseded — both from one read, so
     ///      they cannot disagree. The order is the rule: a route never outranks the flag.
+    /// @dev The freeze is read on the recipient, not on the target: an escrow is never frozen, and
+    ///      what lands on it can still leave for the owner's wallet. On a chain the recipient is the
+    ///      replacement, so a freeze on the wallet that was taken holds nothing already redirected.
     function _payoutTarget(address _investor, address _escrow)
         internal
         view
         returns (address target, bool compromised)
     {
         address recipient = IManagerRegistry(managerRegistry).recipientOf(_investor);
+        _requireNotFrozen(recipient);
         compromised = recipient != _investor;
         target = compromised ? recipient : (_escrow == address(0) ? _investor : _escrow);
     }
@@ -852,20 +881,24 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit TreasuryUpdated(_treasury);
     }
 
+    function setVault(address _vault) external onlyOwner {
+        vault = _vault;
+        emit VaultSet(_vault);
+    }
+
+    function setVaultContributionRate(uint256 _rate) external {
+        if (msg.sender != owner() && !IManagerRegistry(managerRegistry).isAdmin(msg.sender)) revert NotAllowed();
+        if (_rate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
+        vaultContributionRate = _rate;
+        emit VaultContributionSet(_rate);
+    }
+
     /// @notice Update reward system address
     /// @param _rewardSystem New reward system address
     /// @dev address(0) disables the reward system integration
     function setRewardSystem(address _rewardSystem) external onlyOwner {
         rewardSystem = _rewardSystem;
         emit RewardSystemUpdated(_rewardSystem);
-    }
-
-    /// @notice Update LimitedSeller address for token-buy limit accrual
-    /// @param _limitedSeller New LimitedSeller address
-    /// @dev address(0) disables the limit accrual integration
-    function setLimitedSeller(address _limitedSeller) external onlyOwner {
-        limitedSeller = _limitedSeller;
-        emit LimitedSellerUpdated(_limitedSeller);
     }
 
     /// @notice Update AML gateway address (EscrowFactory) authorized to call investFromEscrow

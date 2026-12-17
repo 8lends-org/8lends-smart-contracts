@@ -53,11 +53,11 @@ Several calls in one batch:
 ```bash
 CONTRACT=Token CALLS='[{"method":"mint","args":["0xf139…F25","75000000000000000000"]},
                        {"method":"mint","args":["0xCb16…7852","600000000000000000000"]}]' \
-  ADDRESS=0x… npx hardhat run scripts/prepare-safe-tx.ts --network base
+  npx hardhat run scripts/prepare-safe-tx.ts --network base
 ```
 
 `ADDRESS` overrides the config lookup, for contracts whose config key differs from the artifact
-name — the 8LNDS token is `token` in the config but `Token` as an artifact. `METHOD` takes a full
+name. `METHOD` takes a full
 `name(type,...)` signature when the name is overloaded. The output is
 `safe-tx-<Contract>-<method>-<chainId>.json`.
 

@@ -102,6 +102,9 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     ///         position that predates `cutover` has none of it, which an empty slot already says.
     mapping(address => mapping(uint256 => uint256)) public usdcEraClaimed;
 
+    /// @notice A position ended by `writeOffVesting`: nothing is paid on it in either currency.
+    mapping(address => mapping(uint256 => bool)) public vestingWrittenOff;
+
     // Events
     event UserRegistered(address indexed user, address indexed inviter);
     event InvestmentRecorded(address indexed user, uint256 amount, uint256 projectId);
@@ -110,6 +113,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @notice One payout, split by currency. VestingTokensClaimed counts vesting tokens; this says
     ///         what was actually sent.
     event VestingPaid(address indexed user, uint256 indexed projectId, address to, uint256 tokens, uint256 usdc);
+    event VestingWrittenOff(address indexed user, uint256 indexed projectId);
     event ReferralBonusRecorded(address indexed user, uint256 amount, address indexed child, uint256 projectId);
     event ProjectRewardsActivated(uint256 indexed projectId, uint256 timestamp);
     event ProjectRewardsDeactivated(uint256 indexed projectId);
@@ -118,12 +122,6 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     event USDCAddressUpdated(address usdc);
     event TokenAddressUpdated(address token);
 
-    event ReferralUSDCReduced(
-        address indexed inviter,
-        uint256 indexed projectId,
-        uint256 oldAmount,
-        uint256 newAmount
-    );
 
     modifier onlyAdmin() {
         require(IManagerRegistry(managerRegistry).isAdmin(msg.sender), "Not an admin");
@@ -343,7 +341,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
     /// @dev Claimable now, split at the cutover: tokens for what had unlocked by then, USDC for what
     ///      unlocked since. The cutover is capped at now, so before it everything counts as tokens.
     function _split(address _user, uint256 _projectId) internal view returns (uint256 tokens, uint256 usdcTokens) {
-        if (_isCancelled(_projectId)) return (0, 0);
+        if (_isCancelled(_projectId) || vestingWrittenOff[_user][_projectId]) return (0, 0);
         ReferralData storage refData = projectReferrals[_user][_projectId];
 
         uint256 usdcPaid = usdcEraClaimed[_user][_projectId];
@@ -470,44 +468,6 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         emit ProjectRewardsDeactivated(_projectId);
     }
 
-    /// @notice Subtract mistakenly credited USDC referral bonuses (owner only)
-    /// @param _inviters               Inviter addresses (bucket key)
-    /// @param _projectIds             Project IDs (parallel with _inviters)
-    /// @param _reductions             Amounts of USDC to subtract from each bucket (delta)
-    /// @param _expectedCurrentAmount  On-chain totalRewardsUSDC value at the moment of
-    ///                                off-chain snapshot preparation. Used when the current on-chain state differs
-    function reduceReferralUSDC(
-        address[] calldata _inviters,
-        uint256[] calldata _projectIds,
-        uint256[] calldata _reductions,
-        uint256[] calldata _expectedCurrentAmount
-    ) external onlyOwner {
-        uint256 len = _inviters.length;
-        require(len == _projectIds.length, "Users and projectIds length mismatch");
-        require(len == _reductions.length, "Users and reductions length mismatch");
-        require(len == _expectedCurrentAmount.length, "Users and expected length mismatch");
-        require(len <= 500, "Batch too large");
-
-        for (uint256 i = 0; i < len; i++) {
-            // Bigger-than-snapshot delta signals stale off-chain data
-            require(_reductions[i] <= _expectedCurrentAmount[i], "Reduction exceeds expected current amount");
-
-            ReferralData storage refData = projectReferrals[_inviters[i]][_projectIds[i]];
-            uint256 currentAmount = refData.totalRewardsUSDC;
-            uint256 reduction = _reductions[i];
-
-            // Bucket shrunk (claim happened or previous batch reduced it) — skip.
-            if (currentAmount < _expectedCurrentAmount[i]) continue;
-
-            if (reduction == 0) continue;
-
-            uint256 newAmount = currentAmount - reduction;
-            refData.totalRewardsUSDC = newAmount;
-
-            emit ReferralUSDCReduced(_inviters[i], _projectIds[i], currentAmount, newAmount);
-        }
-    }
-
     function withdraw(address _token, uint256 _amount, address _recipient) external onlyOwner nonReentrant {
         require(_token != address(0), "Invalid token");
         require(_recipient != address(0), "Invalid recipient");
@@ -523,6 +483,19 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
 
 
    
+
+    /// @notice Ends the vesting of wallets nobody can reach any more, in both currencies. The tokens
+    ///         that backed it stay here until `withdraw` takes them.
+    function writeOffVesting(address[] calldata _users, uint256 _projectId) external onlyOwner {
+        for (uint256 i; i < _users.length; ++i) {
+            address user = _users[i];
+            require(projectReferrals[user][_projectId].totalRewardsTokens > 0, "No token rewards for this project");
+            require(!vestingWrittenOff[user][_projectId], "Vesting written off");
+
+            vestingWrittenOff[user][_projectId] = true;
+            emit VestingWrittenOff(user, _projectId);
+        }
+    }
 
     /// @notice Send USDC rewards for project to user (manager only)
     /// @param _user User address
@@ -550,6 +523,7 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
         require(projectVestingStartTime[_projectId] > 0, "Project rewards not activated");
         require(cutover != 0, "Cutover not set");
         require(!_isCancelled(_projectId), "Vesting cancelled for this project");
+        require(!vestingWrittenOff[_user][_projectId], "Vesting written off");
         require(projectReferrals[_user][_projectId].totalRewardsTokens > 0, "No token rewards for this project");
     }
 

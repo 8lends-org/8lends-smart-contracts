@@ -1,0 +1,50 @@
+{
+  "_meta": {
+    "purpose": "Contracts this repository deployed and has since retired. Kept for their addresses and history only: no script reads this file, and check-deployed-versions does not rebuild these records, so the source may drift from them.",
+    "fields": "Each record is moved here unchanged from deployments/<chainId>.json; see the _meta there.",
+    "retiredAt": "Per record: the date the contract went out of use.",
+    "reason": "Per record: why the contract is no longer in use."
+  },
+  "LimitedSeller": {
+    "proxy": "0xed80c8286369b3C2561a6F8F11bd00Fc74600Ca3",
+    "impl": "0x8A217e4528F0a8747a9983F84Cdb7BC0E2E4541c",
+    "buildHash": "0x3144001d89b119eb694ca23c8eda9a4287c965bd82dc33436f8f07b879405c14",
+    "matchesDeployed": true,
+    "deployedFrom": "00146d7",
+    "deployedAt": "Oct-29-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Oct-29-2026",
+    "reason": "Buys 8LNDS through the Uniswap 8LNDS/USDC pool on Base, which has been closed."
+  },
+  "Buyback": {
+    "proxy": "0x390F9c72a95801AEA9eAE7C9f4d1ae979cE1C715",
+    "impl": "0x9E638bf61e2a7F4E66bE0d0F2699F8137E72D025",
+    "buildHash": "0x2b57497f5c928f57b3426e0b52f036329f8ad08ea8847993c6fab69658dfa236",
+    "matchesDeployed": true,
+    "deployedFrom": "9e9ca6a",
+    "deployedAt": "Dec-16-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Dec-16-2026",
+    "reason": "Bought 8LNDS off holders at an owner-set price until the vault existed. Closed and emptied at the phase 2 launch: 3M 8LNDS to the Safe, the rest to SupplyReserve, the USDC into the vault as backing."
+  }
+}
