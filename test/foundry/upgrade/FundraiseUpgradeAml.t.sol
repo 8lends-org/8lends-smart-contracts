@@ -2,48 +2,9 @@
 pragma solidity ^0.8.23;
 
 import "forge-std/Test.sol";
-import "../Setup.sol";
-import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
-import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import "../EscrowSetup.sol";
 
-contract FundraiseUpgradeAmlTest is Setup {
-    AmlEscrow public escrowImpl;
-    EscrowFactory public escrowFactory;
-
-    function setUp() public override {
-        super.setUp();
-
-        escrowImpl = new AmlEscrow();
-        EscrowFactory factoryImpl = new EscrowFactory();
-        bytes memory initData = abi.encodeCall(
-            EscrowFactory.initialize,
-            (address(escrowImpl), address(fundraise), address(usdc), address(managerRegistry))
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(factoryImpl), initData);
-        escrowFactory = EscrowFactory(address(proxy));
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        vm.prank(owner);
-        fundraise.setAmlGateway(address(escrowFactory));
-    }
-
-    /// @dev The one path that counts: an escrow request the backend approves.
-    function _kycLessInvest(address _user, uint256 _pid, uint256 _amount) internal {
-        vm.prank(_user);
-        AmlEscrow esc = AmlEscrow(escrowFactory.createEscrow(_user));
-        vm.prank(owner);
-        usdc.mint(_user, _amount);
-        vm.prank(_user);
-        usdc.approve(address(esc), _amount);
-        uint256 reqId = esc.getRequestCount();
-        vm.prank(_user);
-        esc.invest(_pid, _amount, inviter);
-        vm.prank(backend);
-        escrowFactory.approveInvest(_user, reqId);
-    }
-
+contract FundraiseUpgradeAmlTest is EscrowSetup {
     // ─────────────────────────────────────────────────────────────────────────
     // GAP-063: upgrade preserves allTimeInvestedUSD
     // ─────────────────────────────────────────────────────────────────────────

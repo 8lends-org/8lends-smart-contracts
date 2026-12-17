@@ -2,75 +2,13 @@
 pragma solidity ^0.8.23;
 
 import "forge-std/Test.sol";
-import "../Setup.sol";
+import "../EscrowSetup.sol";
 import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
 import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
 import {IAmlEscrow} from "../../../contracts/interfaces/protocol/IAmlEscrow.sol";
 import {IOracle} from "../../../contracts/interfaces/protocol/IOracle.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
-contract KycLessLimitTest is Setup {
-    AmlEscrow public escrowImpl;
-    EscrowFactory public escrowFactory;
-
-    function setUp() public override {
-        super.setUp();
-
-        escrowImpl = new AmlEscrow();
-        EscrowFactory factoryImpl = new EscrowFactory();
-        bytes memory initData = abi.encodeCall(
-            EscrowFactory.initialize,
-            (address(escrowImpl), address(fundraise), address(usdc), address(managerRegistry))
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(factoryImpl), initData);
-        escrowFactory = EscrowFactory(address(proxy));
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        escrowFactory.setManagerRegistry(address(managerRegistry));
-        // The escrow approver is the operator role now, not a field of its own.
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        vm.prank(owner);
-        fundraise.setAmlGateway(address(escrowFactory));
-    }
-
-    // ── Helpers ──
-
-    function _createEscrow(address _user) internal returns (AmlEscrow esc) {
-        vm.prank(_user);
-        esc = AmlEscrow(escrowFactory.createEscrow(_user));
-    }
-
-    function _escrowInvest(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal returns (uint256 reqId) {
-        vm.prank(owner);
-        usdc.mint(_user, _amount);
-        vm.prank(_user);
-        usdc.approve(address(esc), _amount);
-        reqId = esc.getRequestCount();
-        vm.prank(_user);
-        esc.invest(_pid, _amount, _inviter);
-    }
-
-    function _escrowInvestAndApprove(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal {
-        uint256 reqId = _escrowInvest(esc, _user, _pid, _amount, _inviter);
-        vm.prank(backend);
-        escrowFactory.approveInvest(_user, reqId);
-    }
-
+contract KycLessLimitTest is EscrowSetup {
     /// @dev Both exits from a pending request are shut, which is the only way shutting either one
     ///      is safe: cancelling refunds to the user's own address, so closing approval alone would
     ///      leave the stolen key the way out. The cancel gate lives in EscrowFactory because the
@@ -113,7 +51,6 @@ contract KycLessLimitTest is Setup {
         escrow.cancelRequest(reqId);
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
-
 
     // ─────────────────────────────────────────────────────────────────────────
     // GAP-001: investFromEscrow exact $500 (500e6 USDC) — should succeed

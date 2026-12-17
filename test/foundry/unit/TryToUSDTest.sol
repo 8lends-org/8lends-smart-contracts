@@ -2,56 +2,12 @@
 pragma solidity ^0.8.23;
 
 import "forge-std/Test.sol";
-import "../Setup.sol";
+import "../EscrowSetup.sol";
 import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
-import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
 import {IOracle} from "../../../contracts/interfaces/protocol/IOracle.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "../mocks/MockUSDC.sol";
 
-contract TryToUSDTest is Setup {
-    AmlEscrow public escrowImpl;
-    EscrowFactory public escrowFactory;
-
-    function setUp() public override {
-        super.setUp();
-
-        escrowImpl = new AmlEscrow();
-        EscrowFactory factoryImpl = new EscrowFactory();
-        bytes memory initData = abi.encodeCall(
-            EscrowFactory.initialize,
-            (address(escrowImpl), address(fundraise), address(usdc), address(managerRegistry))
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(factoryImpl), initData);
-        escrowFactory = EscrowFactory(address(proxy));
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        vm.prank(owner);
-        fundraise.setAmlGateway(address(escrowFactory));
-    }
-
-    function _createEscrow(address _user) internal returns (AmlEscrow esc) {
-        vm.prank(_user);
-        esc = AmlEscrow(escrowFactory.createEscrow(_user));
-    }
-
-    function _escrowInvest(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal returns (uint256 reqId) {
-        vm.prank(owner);
-        usdc.mint(_user, _amount);
-        vm.prank(_user);
-        usdc.approve(address(esc), _amount);
-        reqId = esc.getRequestCount();
-        vm.prank(_user);
-        esc.invest(_pid, _amount, _inviter);
-    }
-
+contract TryToUSDTest is EscrowSetup {
     // ─────────────────────────────────────────────────────────────────────────
     // GAP-017: _tryToUSD oracle set → the refund takes back the oracle's value
     // ─────────────────────────────────────────────────────────────────────────
