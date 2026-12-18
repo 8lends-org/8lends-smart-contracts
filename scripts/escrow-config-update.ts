@@ -21,7 +21,6 @@ dotenv.config();
  *   escrowMaxInvestAmount   uint     — max single invest (default already in factory: 500e6)
  *   escrowMinInvestAmount   uint     — min single invest (default: 1e6)
  *   escrowRefundTimeout     uint     — refund timeout in seconds (default: 30 days)
- *   maxPriceAge             uint     — Fundraise oracle staleness window (0 = disabled)
  *
  * Required: EscrowFactory, AmlEscrow, Fundraise, USDC.
  */
@@ -163,7 +162,7 @@ async function main(): Promise<void> {
     }
 
     // -----------------------------------------------------------------------
-    // Fundraise: amlGateway + maxPriceAge
+    // Fundraise: amlGateway
     // -----------------------------------------------------------------------
     console.log("\n=== Fundraise ===");
     const fundraise = await ethers.getContractAt("Fundraise", config.Fundraise);
@@ -174,19 +173,6 @@ async function main(): Promise<void> {
         config.EscrowFactory,
         () => fundraise.setAmlGateway(config.EscrowFactory as string)
     );
-
-    if (config.maxPriceAge !== undefined) {
-        const desired = BigInt(config.maxPriceAge);
-        const current = await fundraise.maxPriceAge();
-        await sendIfChanged(
-            "maxPriceAge",
-            current.toString(),
-            desired.toString(),
-            () => fundraise.setMaxPriceAge(desired)
-        );
-    } else {
-        console.log(`   ✓ maxPriceAge: ${await fundraise.maxPriceAge()} (no config value — keeping)`);
-    }
 
     console.log("\n✅ Escrow config reconciled");
 }

@@ -60,13 +60,6 @@ const DEPLOY_DESCRIPTORS: Record<string, DeployDescriptor> = {
     configKey: "Treasury",
     configKeyImpl: "Treasury_impl",
   },
-  TreasuryLending: {
-    useProxy: true,
-    initializer: "initialize",
-    getProxyArgs: () => [],
-    configKey: "TreasuryLending",
-    configKeyImpl: "TreasuryLending_impl",
-  },
   TreasurySales: {
     useProxy: true,
     initializer: "initialize",
@@ -431,7 +424,7 @@ async function main(): Promise<void> {
   await requireRealNetwork();
   const contractName = process.env.CONTRACT;
   if (!contractName) {
-    throw new Error("Set CONTRACT env (e.g. CONTRACT=TreasuryLending)");
+    throw new Error("Set CONTRACT env (e.g. CONTRACT=Treasury)");
   }
   const descriptor = DEPLOY_DESCRIPTORS[contractName];
   if (!descriptor) {

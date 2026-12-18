@@ -4,6 +4,7 @@ pragma solidity ^0.8.23;
 import "forge-std/Test.sol";
 import "../../../contracts/lending/FlashLiquidator.sol";
 import { Lending8 } from "../../../contracts/lending/Lending8.sol";
+import { ManagerRegistry } from "../../../contracts/core/ManagerRegistry.sol";
 import "../../../contracts/lending/interfaces/ILending8.sol";
 import "../../../contracts/lending/interfaces/IOraclePrice.sol";
 import "../../../contracts/lending/lib/MarketParamsLib.sol";
@@ -65,6 +66,14 @@ contract MockOracle {
 
     function getPrice(address token) external view returns (IOraclePrice.PriceResult memory r) {
         r.price = priceOf[token];
+    }
+
+    function sequencerReady() external pure returns (bool) {
+        return true;
+    }
+
+    function getPriceRange(address token) external view returns (uint256, uint256) {
+        return (priceOf[token], priceOf[token]);
     }
 }
 
@@ -173,6 +182,9 @@ contract FlashLiquidatorShortfallTest is Test {
             lending = Lending8(address(proxy));
         }
         lending.setOracle(address(oracle));
+        lending.setManagerRegistry(
+            address(new ERC1967Proxy(address(new ManagerRegistry()), abi.encodeCall(ManagerRegistry.initialize, ())))
+        );
         lending.enableIrm(address(0)); // zero-interest markets
 
         // Real FlashLiquidator behind an ERC1967 proxy (initialize sets maxSlippage = 0.03e18).

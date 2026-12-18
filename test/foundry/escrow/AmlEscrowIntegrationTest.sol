@@ -2,77 +2,25 @@
 pragma solidity ^0.8.23;
 
 import "forge-std/Test.sol";
-import "../Setup.sol";
+import "../EscrowSetup.sol";
 
 import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
-import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
 import {IAmlEscrow} from "../../../contracts/interfaces/protocol/IAmlEscrow.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 /// @notice MockUSDC for deploying a second token (non-USDC loan token)
 /// Re-use the same MockUSDC ABI (already imported via Setup → MockUSDC.sol)
 import "../mocks/MockUSDC.sol";
 
-contract AmlEscrowIntegrationTest is Setup {
+contract AmlEscrowIntegrationTest is EscrowSetup {
     // ── Escrow contracts ──
-    AmlEscrow public escrowImpl;
-    EscrowFactory public escrowFactory;
 
     // ─────────────────────────────────────────────────────────────────────────
     // setUp
     // ─────────────────────────────────────────────────────────────────────────
 
-    function setUp() public override {
-        super.setUp();
-
-        // Deploy AmlEscrow implementation
-        escrowImpl = new AmlEscrow();
-
-        // Deploy EscrowFactory as UUPS proxy (owner must be msg.sender inside initialize)
-        EscrowFactory factoryImpl = new EscrowFactory();
-        bytes memory initData = abi.encodeCall(
-            EscrowFactory.initialize,
-            (address(escrowImpl), address(fundraise), address(usdc), address(managerRegistry))
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(factoryImpl), initData);
-        escrowFactory = EscrowFactory(address(proxy));
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        // Wire factory as Fundraise.amlGateway
-        vm.prank(owner);
-        fundraise.setAmlGateway(address(escrowFactory));
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Internal helpers
     // ─────────────────────────────────────────────────────────────────────────
-
-    /// @notice Create an escrow for a user (called by the user themselves)
-    function _createEscrow(address _user) internal returns (AmlEscrow esc) {
-        vm.prank(_user);
-        esc = AmlEscrow(escrowFactory.createEscrow(_user));
-    }
-
-    /// @notice Mint USDC, approve escrow, call invest() — returns new requestId
-    function _escrowInvest(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal returns (uint256 requestId) {
-        vm.prank(owner);
-        usdc.mint(_user, _amount);
-
-        vm.prank(_user);
-        usdc.approve(address(esc), _amount);
-
-        requestId = esc.getRequestCount(); // index of the request about to be pushed
-
-        vm.prank(_user);
-        esc.invest(_pid, _amount, _inviter);
-    }
 
     /// @notice Build a ComingSoon project (startAt in the future)
     function _createProjectComingSoon(uint256 softCap, uint256 hardCap, uint256 startAtOffset)
@@ -447,7 +395,6 @@ contract AmlEscrowIntegrationTest is Setup {
     // ─────────────────────────────────────────────────────────────────────────
     // Test 12 — Direct investUpdateV2 still works (no regression)
     // ─────────────────────────────────────────────────────────────────────────
-
 
     // ─────────────────────────────────────────────────────────────────────────
     // Test 13 — Failed approve leaves request retryable

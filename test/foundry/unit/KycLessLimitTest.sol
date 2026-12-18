@@ -2,75 +2,13 @@
 pragma solidity ^0.8.23;
 
 import "forge-std/Test.sol";
-import "../Setup.sol";
+import "../EscrowSetup.sol";
 import {AmlEscrow} from "../../../contracts/escrow/AmlEscrow.sol";
 import {EscrowFactory} from "../../../contracts/escrow/EscrowFactory.sol";
 import {IAmlEscrow} from "../../../contracts/interfaces/protocol/IAmlEscrow.sol";
 import {IOracle} from "../../../contracts/interfaces/protocol/IOracle.sol";
-import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
-contract KycLessLimitTest is Setup {
-    AmlEscrow public escrowImpl;
-    EscrowFactory public escrowFactory;
-
-    function setUp() public override {
-        super.setUp();
-
-        escrowImpl = new AmlEscrow();
-        EscrowFactory factoryImpl = new EscrowFactory();
-        bytes memory initData = abi.encodeCall(
-            EscrowFactory.initialize,
-            (address(escrowImpl), address(fundraise), address(usdc), address(managerRegistry))
-        );
-        ERC1967Proxy proxy = new ERC1967Proxy(address(factoryImpl), initData);
-        escrowFactory = EscrowFactory(address(proxy));
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        escrowFactory.setManagerRegistry(address(managerRegistry));
-        // The escrow approver is the operator role now, not a field of its own.
-        vm.prank(owner);
-        managerRegistry.setOperatorStatus(backend, true);
-
-        vm.prank(owner);
-        fundraise.setAmlGateway(address(escrowFactory));
-    }
-
-    // ── Helpers ──
-
-    function _createEscrow(address _user) internal returns (AmlEscrow esc) {
-        vm.prank(_user);
-        esc = AmlEscrow(escrowFactory.createEscrow(_user));
-    }
-
-    function _escrowInvest(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal returns (uint256 reqId) {
-        vm.prank(owner);
-        usdc.mint(_user, _amount);
-        vm.prank(_user);
-        usdc.approve(address(esc), _amount);
-        reqId = esc.getRequestCount();
-        vm.prank(_user);
-        esc.invest(_pid, _amount, _inviter);
-    }
-
-    function _escrowInvestAndApprove(
-        AmlEscrow esc,
-        address _user,
-        uint256 _pid,
-        uint256 _amount,
-        address _inviter
-    ) internal {
-        uint256 reqId = _escrowInvest(esc, _user, _pid, _amount, _inviter);
-        vm.prank(backend);
-        escrowFactory.approveInvest(_user, reqId);
-    }
-
+contract KycLessLimitTest is EscrowSetup {
     /// @dev Both exits from a pending request are shut, which is the only way shutting either one
     ///      is safe: cancelling refunds to the user's own address, so closing approval alone would
     ///      leave the stolen key the way out. The cancel gate lives in EscrowFactory because the
@@ -113,7 +51,6 @@ contract KycLessLimitTest is Setup {
         escrow.cancelRequest(reqId);
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
-
 
     // ─────────────────────────────────────────────────────────────────────────
     // GAP-001: investFromEscrow exact $500 (500e6 USDC) — should succeed
@@ -183,24 +120,19 @@ contract KycLessLimitTest is Setup {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // GAP-006: allTimeInvestedUSD from direct investUpdateV2 + escrow invest
+    // GAP-006: a direct invest does not use up the KYC-less limit
     // ─────────────────────────────────────────────────────────────────────────
 
-    function test_GAP006_directInvest_plus_escrow_limitEnforced() public {
-        // GAP-006: investor with allTimeInvestedUSD from direct investUpdateV2 + escrow invest — limit enforced
+    function test_GAP006_directInvest_doesNotUseTheKycLessLimit() public {
         uint256 pid = _createProject(100e6, 10_000e6);
 
-        // Direct invest 400 USDC
         _investAs(investor, pid, 400e6, inviter);
-        assertEq(fundraise.allTimeInvestedUSD(investor), 400e6, "should have 400 USD tracked");
+        assertEq(fundraise.allTimeInvestedUSD(investor), 0, "a direct invest is not counted");
 
-        // Try escrow invest 101 USDC — should exceed 500 limit
         AmlEscrow escrow = _createEscrow(investor);
-        uint256 reqId = _escrowInvest(escrow, investor, pid, 101e6, inviter);
+        _escrowInvestAndApprove(escrow, investor, pid, 101e6, inviter);
 
-        vm.prank(backend);
-        vm.expectRevert(Fundraise.KycLessLimitExceeded.selector);
-        escrowFactory.approveInvest(investor, reqId);
+        assertEq(fundraise.allTimeInvestedUSD(investor), 101e6);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -237,47 +169,5 @@ contract KycLessLimitTest is Setup {
         _escrowInvestAndApprove(escrow, investor, pid, 250e6, inviter);
 
         assertEq(fundraise.allTimeInvestedUSD(investor), 250e6, "allTimeInvestedUSD should be 250e6 (1:1 USDC)");
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // GAP-009: _toUSD without oracle, non-USDC — revert OracleNotSet
-    // ─────────────────────────────────────────────────────────────────────────
-
-    function test_GAP009_toUSD_noOracle_nonUSDC_reverts() public {
-        // GAP-009: _toUSD without oracle, non-USDC — revert OracleNotSet
-        // investFromEscrow requires loanToken == USDC, so we can't test non-USDC via escrow path.
-        // Instead, test via kycLessInvestable which also calls _toUSD internally.
-        // Actually, investFromEscrow checks loanToken == usdc first, so non-USDC would revert LoanTokenNotUsdc.
-        // The OracleNotSet revert is tested via _toUSD → kycLessInvestable with a non-USDC project.
-        // But kycLessInvestable will also call _toUSD which will revert for non-USDC without oracle.
-        // Let's test via direct investUpdateV2 with a non-USDC token — _tryToUSD returns 0,
-        // so allTimeInvestedUSD won't increment.
-        // For a pure _toUSD revert, we test via kycLessInvestable on a non-USDC project.
-
-        // Create a project with non-USDC loanToken
-        MockUSDC otherToken = new MockUSDC();
-        Fundraise.Project memory proj = Fundraise.Project({
-            hardCap: 10_000e6,
-            softCap: 100e6,
-            totalInvested: 0,
-            startAt: block.timestamp - 10,
-            preFundDuration: 7 days,
-            investorInterestRate: INVESTOR_INTEREST,
-            openStageEndAt: block.timestamp + 7 days,
-            innerStruct: Fundraise.InnerProjectStruct({
-                platformInterestRate: PLATFORM_FEE,
-                totalRepaid: 0,
-                borrower: borrower,
-                fundedTime: 0,
-                loanToken: IERC20(address(otherToken)),
-                stage: Fundraise.Stage.ComingSoon
-            })
-        });
-        vm.prank(manager);
-        uint256 pid = fundraise.createProject(proj, _nextProjectHash());
-
-        // kycLessInvestable calls _toUSD which should revert OracleNotSet for non-USDC
-        vm.expectRevert(Fundraise.OracleNotSet.selector);
-        fundraise.kycLessInvestable(pid, investor, 100e6);
     }
 }

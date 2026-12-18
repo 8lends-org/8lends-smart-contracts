@@ -46,5 +46,26 @@
     },
     "retiredAt": "Dec-16-2026",
     "reason": "Bought 8LNDS off holders at an owner-set price until the vault existed. Closed and emptied at the phase 2 launch: 3M 8LNDS to the Safe, the rest to SupplyReserve, the USDC into the vault as backing."
+  },
+  "TreasuryLending": {
+    "proxy": "0x78F6a796DE8D5a26Ab5dc3a3aCFdFD4D6BC978aB",
+    "impl": "0xBe7eD3bE1d4feCA5044BD80f755A37635F649C77",
+    "buildHash": "0x4eed45a6a40301ff5ddef71f4435014b673ec06479c3a7a55c42d69aa25723fd",
+    "matchesDeployed": true,
+    "deployedFrom": "17f1328",
+    "deployedAt": "Jun-29-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": false
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Dec-18-2026",
+    "reason": "Lending8 sends its fees to the Safe; this contract holds nothing."
   }
 }

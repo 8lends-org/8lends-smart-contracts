@@ -20,4 +20,10 @@ interface IOraclePrice {
     }
 
     function getPrice(address token) external view returns (PriceResult memory);
+
+    /// @notice Lowest and highest price among fresh sources; (0, 0) when none is fresh.
+    function getPriceRange(address token) external view returns (uint256 low, uint256 high);
+
+    /// @notice False while the L2 sequencer is down or within the grace period after it came back.
+    function sequencerReady() external view returns (bool);
 }

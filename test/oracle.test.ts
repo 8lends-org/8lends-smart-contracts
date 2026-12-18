@@ -157,13 +157,13 @@ describe("Oracle", function () {
     return { oracle, owner };
   }
 
-  /** Chainlink and Uniswap V3 wired to the live Base feeds for cbBTC. Pyth is not wired: its on-chain price is
-   *  only as fresh as the last push, so a live fork cannot count on it. */
+  /** Chainlink and Uniswap V3 wired to the live Base feeds for cbBTC; Pyth is no longer read. */
   async function btcOracleFixture(): Promise<{ oracle: Oracle; result: PriceResult }> {
     const { oracle } = await deployOracleFixture();
     const token = config.tokens.cbBTC;
     const poolBtcUsdc = await getBestV3Pool(ethers.provider, token, config.tokens.USDC);
     await oracle.setChainlinkFeed(token, config.chainlink.CHAINLINK_BTC_USD);
+    await oracle.setUsdc(config.tokens.USDC);
     await oracle.setUniswapPool(token, poolBtcUsdc);
     const result = await oracle.getPrice(token);
     return { oracle, result };
@@ -199,20 +199,52 @@ describe("Oracle", function () {
       }
     });
 
-    it("does not pick a source that is past its max age", async function () {
+    it("does not pick a source that is past its max age, and never reports Pyth", async function () {
       const { oracle, result } = await loadFixture(btcOracleFixture);
       const now = BigInt(await time.latest());
 
-      if (Number(result.priceSource) === PriceSource.Pyth) {
-        expect(now - result.pythUpdatedAt).to.be.lte(await oracle.pythMaxAgeSec());
-      } else if (Number(result.priceSource) === PriceSource.ChainLink) {
+      expect(result.pythPrice).to.equal(0);
+      expect(Number(result.priceSource)).to.not.equal(PriceSource.Pyth);
+      if (Number(result.priceSource) === PriceSource.ChainLink) {
         expect(now - result.chainLinkUpdatedAt).to.be.lte(await oracle.chainLinkMaxAgeSec());
-        // Chainlink wins only when Pyth was unusable — pin that down.
-        const pythUsable =
-          result.pythPrice > 0n && now - result.pythUpdatedAt <= (await oracle.pythMaxAgeSec());
-        expect(pythUsable, "Pyth was fresh, so it should have been chosen over ChainLink").to.equal(false);
       }
       // Uniswap is a TWAP with no updatedAt — nothing to age-check.
+    });
+
+    it("a per-token max age overrides the default for that token only", async function () {
+      const { oracle } = await loadFixture(btcOracleFixture);
+      const token = config.tokens.cbBTC;
+      const before = await oracle.getPrice(token);
+      const age = BigInt(await time.latest()) - before.chainLinkUpdatedAt;
+
+      // One second shorter than the current answer's age: Chainlink is now stale for cbBTC.
+      await oracle.setChainLinkMaxAgeOf(token, age > 1n ? age - 1n : 1n);
+      const after = await oracle.getPrice(token);
+      expect(Number(after.priceSource)).to.not.equal(PriceSource.ChainLink);
+
+      await oracle.setChainLinkMaxAgeOf(token, 0);
+      expect(Number((await oracle.getPrice(token)).priceSource)).to.equal(Number(before.priceSource));
+    });
+
+    // Chainlink's L2 Sequencer Uptime Status Feed on Base.
+    const SEQUENCER_UPTIME_FEED = "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433";
+
+    it("sequencerReady follows the live uptime feed", async function () {
+      const { oracle } = await loadFixture(deployOracleFixture);
+      expect(await oracle.sequencerReady(), "no feed set means no check").to.equal(true);
+
+      const feed = new ethers.Contract(
+        SEQUENCER_UPTIME_FEED,
+        ["function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)"],
+        ethers.provider
+      );
+      const [, answer, startedAt] = await feed.latestRoundData();
+      expect(answer, "the sequencer is down on the fork block").to.equal(0n);
+      const upFor = BigInt(await time.latest()) - startedAt;
+
+      await oracle.setSequencerUptimeFeed(SEQUENCER_UPTIME_FEED);
+      // Whatever the last outage lasted, the grace never exceeds the hour.
+      if (upFor >= (await oracle.MAX_SEQUENCER_GRACE())) expect(await oracle.sequencerReady()).to.equal(true);
     });
 
     /**
@@ -260,19 +292,6 @@ describe("Oracle", function () {
           `old against a ${Number(maxAge) / 3600}h limit, and AUD has no fallback source.`
         );
       }
-    });
-
-    // address(1) is the documented sentinel for "stablecoin without a real pool" — the oracle
-    // returns exactly 1 USD, nothing live involved, so assert it exactly.
-    it("returns exactly 1 USD for a stablecoin pinned to the address(1) sentinel", async function () {
-      const { oracle } = await loadFixture(deployOracleFixture);
-      await oracle.setUniswapPool(config.tokens.USDC, "0x0000000000000000000000000000000000000001");
-
-      const result = await oracle.getPrice(config.tokens.USDC);
-      logPrices("USDC", result);
-
-      expect(result.price).to.equal(ONE_USD);
-      expect(Number(result.priceSource)).to.equal(PriceSource.Uniswap);
     });
 
     it("getPrice(unconfigured) returns zeros", async function () {

@@ -126,11 +126,11 @@
   },
   "Fundraise": {
     "proxy": "0x0De7B7E83F53cc0d0C30b9c3E7489c7daCc75718",
-    "impl": "0x07F5e13Ea5bAb6160EB64cA6423b8C8c33C406d7",
-    "buildHash": "0x728991798dcd64dff0eecda839e4f9d303e3aa2fb53a850b56bc921992a0494c",
+    "impl": "0xeecb183581b6235819cc5acfb87c528dfbd4abb8",
+    "buildHash": "0xedc8da23c9cb1393fe15307c1d58555b23f281b41b10ed974e1945b241d0b6e4",
     "matchesDeployed": true,
-    "deployedFrom": "65e26bb",
-    "deployedAt": "Nov-24-2026",
+    "deployedFrom": "82b59d4",
+    "deployedAt": "Dec-17-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -164,18 +164,18 @@
   },
   "Lending8": {
     "proxy": "0x4077dd59d0Af7E2506F7C7819D71F72dfD9f5f9f",
-    "impl": "0x683Db286582c53949905eE1F16ff169611209227",
-    "buildHash": "0x323e85d0dae2dcfd3b95e7138598153ed1fd1f3213d731281989c86b05b76e58",
+    "impl": "0xB15481CF79096A75a2839D9A0c443934378ec2Cd",
+    "buildHash": "0x90edc5b9487c20ff2929e6f0f93b76566c0a9c8dd63680fe6bd3d3e1c2bd9997",
     "matchesDeployed": true,
-    "deployedFrom": "17f1328",
-    "deployedAt": "Mar-12-2026",
+    "deployedFrom": "600f271",
+    "deployedAt": "Dec-13-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
         "enabled": true,
-        "runs": 200,
+        "runs": 50,
         "details": {
-          "yul": false
+          "yul": true
         }
       },
       "evmVersion": "paris"
@@ -240,18 +240,18 @@
   },
   "Oracle": {
     "proxy": "0x5773e008ED1becd7655aD75ee7F2Fc7a1439731D",
-    "impl": "0x551387DB48B6DE0B011651F4471ACd0F107C33a6",
-    "buildHash": "0xe927b0b9fb576529a0dca88267c0f74321814acbfad6fc839087dfdd04268ce0",
+    "impl": "0x581cCF71bccd2Ce2F5a39A179Ed3Ae64A2D035A2",
+    "buildHash": "0x46f127bfec1244446647b8871d640a5b3635cb8be9f9536613ee383078cae8ca",
     "matchesDeployed": true,
-    "deployedFrom": "bbdde4e",
-    "deployedAt": "Jun-24-2026",
+    "deployedFrom": "600f271",
+    "deployedAt": "Dec-13-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
         "enabled": true,
         "runs": 50,
         "details": {
-          "yul": false
+          "yul": true
         }
       },
       "evmVersion": "paris"
@@ -307,25 +307,6 @@
       "optimizer": {
         "enabled": true,
         "runs": 1000,
-        "details": {
-          "yul": false
-        }
-      },
-      "evmVersion": "paris"
-    }
-  },
-  "TreasuryLending": {
-    "proxy": "0xFe44C76F4026d7b7A1Ea2740c85373230C8e0F16",
-    "impl": "0x0928C4cb1d16E125a66fb30FFC5fE24083B010BB",
-    "buildHash": "0x641001f075d583eed433fa4c8cfd2b8d1471f14fe39daad64d33286f2a24824b",
-    "matchesDeployed": true,
-    "deployedFrom": "17f1328",
-    "deployedAt": "Feb-19-2026",
-    "build": {
-      "solc": "v0.8.23+commit.f704f362",
-      "optimizer": {
-        "enabled": true,
-        "runs": 200,
         "details": {
           "yul": false
         }

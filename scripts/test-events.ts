@@ -30,7 +30,6 @@ const CONTRACT_KEYS = [
   "Oracle",
   "Rewards2",
   "Treasury",
-  "TreasuryLending",
   "AdaptiveCurveIrm",
   "token",
 ] as const;

@@ -25,6 +25,10 @@ library EventsLib {
     /// @param newFeeRecipient The new fee recipient.
     event SetFeeRecipient(address indexed newFeeRecipient);
 
+    /// @notice Emitted when setting the ManagerRegistry.
+    /// @param newManagerRegistry The new ManagerRegistry.
+    event SetManagerRegistry(address indexed newManagerRegistry);
+
     /// @notice Emitted when enabling an IRM.
     /// @param irm The IRM that was enabled.
     event EnableIrm(address indexed irm);

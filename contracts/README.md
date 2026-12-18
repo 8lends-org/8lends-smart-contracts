@@ -5,7 +5,7 @@ Map of this tree. For how to build, test and deploy, see the [root README](../RE
 | Folder | Holds | Files |
 |---|---|---|
 | `core/` | The protocol: fundraising, rewards, access control, secondary market | 10 |
-| `legacy/` | Contracts still deployed but no longer used by the protocol: `LimitedSeller` | 1 |
+| `legacy/` | Contracts still deployed but no longer used by the protocol: `LimitedSeller`, `Buyback`, `TreasuryLending` | 3 |
 | `mandate/` | Auto-reinvest: the per-user escrow, its factory, the payout router | 7 |
 | `bonus/` | Five one-off campaigns and Easy Start, one file each, independent of each other | 6 |
 | `token/` | `Token` (8LNDS) and `BTC8L` | 2 |
@@ -150,9 +150,7 @@ Four are not upgradeable, each for its own reason:
   `initialize()` instead of a constructor. Addresses are `CREATE2`-deterministic and depend on
   the implementation address, not on where its source lives.
 
-`TreasuryLending` is `contract TreasuryLending is Treasury {}` — an empty subclass, deployed
-separately so lending fees sit in their own contract with their own owner.
-`TreasurySales` is the same kind of subclass for the markup from token sales: `Seller` sends
+`TreasurySales` is `contract TreasurySales is Treasury {}` — an empty subclass for the markup from token sales: `Seller` sends
 what it does not leave in the vault there, so it is kept apart from the platform fees.
 
 ## Interfaces

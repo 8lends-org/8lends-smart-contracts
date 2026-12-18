@@ -46,5 +46,26 @@
     },
     "retiredAt": "Dec-16-2026",
     "reason": "Testnet copy of the Base buyback, superseded by the vault."
+  },
+  "TreasuryLending": {
+    "proxy": "0xFe44C76F4026d7b7A1Ea2740c85373230C8e0F16",
+    "impl": "0x0928C4cb1d16E125a66fb30FFC5fE24083B010BB",
+    "buildHash": "0x641001f075d583eed433fa4c8cfd2b8d1471f14fe39daad64d33286f2a24824b",
+    "matchesDeployed": true,
+    "deployedFrom": "17f1328",
+    "deployedAt": "Feb-19-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200,
+        "details": {
+          "yul": false
+        }
+      },
+      "evmVersion": "paris"
+    },
+    "retiredAt": "Dec-18-2026",
+    "reason": "Retired together with the Base deployment."
   }
 }

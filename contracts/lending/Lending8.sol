@@ -7,6 +7,7 @@ import { IIrm } from "./interfaces/IIrm.sol";
 import { IERC20 } from "./interfaces/IERC20.sol";
 import { IERC20Metadata } from "../interfaces/token/IERC20Metadata.sol";
 import { IOraclePrice } from "./interfaces/IOraclePrice.sol";
+import { IManagerRegistry } from "../interfaces/protocol/IManagerRegistry.sol";
 
 import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
@@ -22,7 +23,7 @@ import { MarketParamsLib } from "./lib/MarketParamsLib.sol";
 import { SafeTransferLib } from "./lib/SafeTransferLib.sol";
 
 /// @title Lending8
-/// @author 8lends
+/// @author 8lends, modified from Morpho Blue (https://github.com/morpho-org/morpho-blue)
 /// @notice Isolated lending protocol: separate markets (loan/collateral pair + IRM + LLTV), one global oracle; supply/borrow in shares, liquidations, flash loans.
 contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILending8StaticTyping {
     using MathLib for uint128;
@@ -57,6 +58,9 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     mapping(Id => MarketParams) public idToMarketParams;
     /// @notice Global oracle (getPrice(token).price = USD price); used to derive collateral/loan price (scale 1e36). Append-only for upgrade safety.
     address public oracle;
+    /// @notice ManagerRegistry: admins (isAdmin) may pull fee shares to feeRecipient; freezes and recovery addresses
+    /// gate who manages a position. Append-only for upgrade safety.
+    address public managerRegistry;
 
 
     /* CONSTRUCTOR */
@@ -68,14 +72,17 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
 
     /* INITIALIZER */
 
-    /// @param newOwner Contract owner address (manages settings, IRM, LLTV, fee).
+    /// @param newOwner Contract owner address (manages settings, IRM, LLTV, fee); also the initial fee recipient.
     function initialize(address newOwner) public initializer {
         __UUPSUpgradeable_init();
         __Ownable_init(newOwner);
 
         DOMAIN_SEPARATOR = keccak256(abi.encode(DOMAIN_TYPEHASH, block.chainid, address(this)));
+        // Never zero: __Ownable_init rejects a zero owner.
+        feeRecipient = newOwner;
 
         emit EventsLib.SetOwner(newOwner);
+        emit EventsLib.SetFeeRecipient(newOwner);
     }
 
     /// @notice Authorize contract upgrade (owner only).
@@ -109,6 +116,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
 
     /// @notice Set the global oracle (must implement getPrice(token) returning struct with .price in USD).
     function setOracle(address newOracle) external onlyOwner {
+        require(newOracle != address(0), ErrorsLib.ZERO_ADDRESS);
         oracle = newOracle;
         emit EventsLib.SetOracle(newOracle);
     }
@@ -131,11 +139,54 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
 
     /// @notice Set the fee recipient address (supply shares from interest).
     function setFeeRecipient(address newFeeRecipient) external onlyOwner {
+        require(newFeeRecipient != address(0), ErrorsLib.ZERO_ADDRESS);
         require(newFeeRecipient != feeRecipient, ErrorsLib.ALREADY_SET);
 
         feeRecipient = newFeeRecipient;
 
         emit EventsLib.SetFeeRecipient(newFeeRecipient);
+    }
+
+    /// @notice Set the ManagerRegistry used to recognise admins.
+    function setManagerRegistry(address newManagerRegistry) external onlyOwner {
+        require(newManagerRegistry != address(0), ErrorsLib.ZERO_ADDRESS);
+        require(newManagerRegistry != managerRegistry, ErrorsLib.ALREADY_SET);
+
+        managerRegistry = newManagerRegistry;
+
+        emit EventsLib.SetManagerRegistry(newManagerRegistry);
+    }
+
+    /// @notice Withdraw feeRecipient's supply in a market to feeRecipient, as much as market liquidity allows.
+    /// @dev Owner or ManagerRegistry admin. The receiver is always feeRecipient, so the caller cannot redirect funds.
+    function withdrawFee(MarketParams memory marketParams) external returns (uint256 assets, uint256 shares) {
+        require(
+            msg.sender == owner() || IManagerRegistry(managerRegistry).isAdmin(msg.sender),
+            ErrorsLib.UNAUTHORIZED
+        );
+        Id marketId = marketParams.id();
+        require(market[marketId].lastUpdate != 0, ErrorsLib.MARKET_NOT_CREATED);
+        address recipient = feeRecipient;
+
+        _accrueInterest(marketParams, marketId);
+
+        Market storage m = market[marketId];
+        shares = position[marketId][recipient].supplyShares;
+        assets = shares.toAssetsDown(m.totalSupplyAssets, m.totalSupplyShares);
+        uint256 liquidity = m.totalSupplyAssets - m.totalBorrowAssets;
+        if (assets > liquidity) {
+            assets = liquidity;
+            shares = assets.toSharesUp(m.totalSupplyAssets, m.totalSupplyShares);
+        }
+        if (assets == 0) return (0, 0);
+
+        position[marketId][recipient].supplyShares -= shares;
+        m.totalSupplyShares -= shares.toUint128();
+        m.totalSupplyAssets -= assets.toUint128();
+
+        emit EventsLib.Withdraw(marketId, msg.sender, recipient, recipient, assets, shares);
+
+        IERC20(marketParams.loanToken).safeTransfer(recipient, assets);
     }
 
     /* MARKET CREATION */
@@ -406,7 +457,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         _accrueInterest(marketParams, marketId);
 
         {
-            uint256 collateralPrice = _getCollateralPrice(marketParams);
+            uint256 collateralPrice = _getCollateralPrice(marketParams, true);
 
             require(!_isHealthy(marketParams, marketId, borrower, collateralPrice), ErrorsLib.HEALTHY_POSITION);
 
@@ -525,8 +576,18 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         );
     }
 
-    /// @dev Checks if msg.sender can manage onBehalf positions (user themselves or authorized address).
+    /// @dev Checks if msg.sender can manage onBehalf positions: the user themselves or an authorized address.
+    /// A superseded address is managed only by its recovery address, and only while that one is not frozen;
+    /// a frozen address by no one. Compromise is checked first because assigning a recovery address lifts the old
+    /// address's freeze. Relies on the registry invariant that a superseded address is never its own recipient.
+    /// Reverts until managerRegistry is set.
     function _isSenderAuthorized(address onBehalf) internal view returns (bool) {
+        IManagerRegistry registry = IManagerRegistry(managerRegistry);
+        if (registry.isCompromised(onBehalf)) {
+            address recipient = registry.recipientOf(onBehalf);
+            return msg.sender == recipient && !registry.isFrozen(recipient);
+        }
+        if (registry.isFrozen(onBehalf)) return false;
         return msg.sender == onBehalf || isAuthorized[onBehalf][msg.sender];
     }
 
@@ -577,18 +638,23 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     function _isHealthy(MarketParams memory marketParams, Id marketId, address borrower) internal view returns (bool) {
         if (position[marketId][borrower].borrowShares == 0) return true;
 
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
 
         return _isHealthy(marketParams, marketId, borrower, collateralPrice);
     }
 
     /// @dev Returns price of 1 raw collateral token in raw loan token units, scaled by 1e36.
     /// @dev Oracle prices are in priceDecimals (e.g. 8); conversion uses token decimals.
-    function _getCollateralPrice(MarketParams memory marketParams) internal view returns (uint256) {
-        uint256 collateralUsd = IOraclePrice(oracle).getPrice(marketParams.collateralToken).price;
-        require(collateralUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
-        uint256 loanUsd = IOraclePrice(oracle).getPrice(marketParams.loanToken).price;
-        require(loanUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
+    /// @dev Collateral price in loan token units, from the oracle's price range: `mid` takes the middle of each range
+    /// (liquidation), otherwise the side worse for the borrower (borrowing, collateral withdrawal, health).
+    function _getCollateralPrice(MarketParams memory marketParams, bool mid) internal view returns (uint256) {
+        // Borrow, collateral withdrawal and liquidation wait out a sequencer outage; supply and repay never price.
+        require(IOraclePrice(oracle).sequencerReady(), ErrorsLib.SEQUENCER_NOT_READY);
+        (uint256 collateralLow, uint256 collateralHigh) = IOraclePrice(oracle).getPriceRange(marketParams.collateralToken);
+        (uint256 loanLow, uint256 loanHigh) = IOraclePrice(oracle).getPriceRange(marketParams.loanToken);
+        uint256 collateralUsd = mid ? (collateralLow + collateralHigh) / 2 : collateralLow;
+        uint256 loanUsd = mid ? (loanLow + loanHigh) / 2 : loanHigh;
+        require(collateralUsd > 0 && loanUsd > 0, ErrorsLib.ZERO_ORACLE_PRICE);
         uint8 collateralDecimals = uint8(IERC20Metadata(marketParams.collateralToken).decimals());
         uint8 loanDecimals = uint8(IERC20Metadata(marketParams.loanToken).decimals());
         return (collateralUsd * ORACLE_PRICE_SCALE * (10 ** loanDecimals))
@@ -629,9 +695,9 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
     {
         Id marketId = marketParams.id();
         require(market[marketId].lastUpdate != 0, ErrorsLib.MARKET_NOT_CREATED);
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
         maxBorrow = _maxBorrow(marketId, borrower, collateralPrice, marketParams.lltv);
-        borrowed = _borrowed(marketId, borrower);
+        borrowed = _accruedBorrowed(marketParams, marketId, borrower);
         lltv = marketParams.lltv;
         isHealthy = maxBorrow >= borrowed;
         return (isHealthy, maxBorrow, borrowed, lltv);
@@ -665,7 +731,7 @@ contract Lending8 is Initializable, UUPSUpgradeable, OwnableUpgradeable, ILendin
         if (borrowShares == 0) return collateral;
 
         uint256 borrowed = _accruedBorrowed(marketParams, marketId, onBehalf);
-        uint256 collateralPrice = _getCollateralPrice(marketParams);
+        uint256 collateralPrice = _getCollateralPrice(marketParams, false);
         uint256 minCollateral =
             borrowed.mulDivUp(ORACLE_PRICE_SCALE * WAD, collateralPrice * marketParams.lltv);
 
