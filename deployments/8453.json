@@ -126,11 +126,11 @@
   },
   "Fundraise": {
     "proxy": "0xf435A133D6cDCb81061F18a4763560f9931DB57D",
-    "impl": "0x15A7390D8FaeCE934956C02C2D4867D2388fC46A",
-    "buildHash": "0xfbcc5ed8738fc66edb207af76a72221829744585c0b361b6d824a35c03f93020",
+    "impl": "0x9Db6553DAAF868Bc4fa9e033A91CF4332530FcDa",
+    "buildHash": "0xedc8da23c9cb1393fe15307c1d58555b23f281b41b10ed974e1945b241d0b6e4",
     "matchesDeployed": true,
-    "deployedFrom": "17fe193",
-    "deployedAt": "Dec-16-2026",
+    "deployedFrom": "82b59d4",
+    "deployedAt": "Dec-18-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -164,18 +164,18 @@
   },
   "Lending8": {
     "proxy": "0x435782af7B8B12d71CB8FeCa159d65D96459f042",
-    "impl": "0x8Bd4A49cd835a1E9ff505893Da5b57Ea6b8725C1",
-    "buildHash": "0x3d42eec94124d5476ea16aaa8ec3a283e189b871ad22efbb10aa1bf1872f7009",
+    "impl": "0xf068Bf9619f3a484613318b5138d4A000796D6E4",
+    "buildHash": "0x90edc5b9487c20ff2929e6f0f93b76566c0a9c8dd63680fe6bd3d3e1c2bd9997",
     "matchesDeployed": true,
-    "deployedFrom": "f9408c3",
-    "deployedAt": "Jun-29-2026",
+    "deployedFrom": "600f271",
+    "deployedAt": "Dec-18-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
         "enabled": true,
         "runs": 50,
         "details": {
-          "yul": false
+          "yul": true
         }
       },
       "evmVersion": "paris"
@@ -240,18 +240,18 @@
   },
   "Oracle": {
     "proxy": "0x3E7fA4be80EeC9549E26D51aDb74365684F8eB5F",
-    "impl": "0x9F445324B5d0d4b54f7464FAf9294f3fcD8Dba3B",
-    "buildHash": "0xe927b0b9fb576529a0dca88267c0f74321814acbfad6fc839087dfdd04268ce0",
+    "impl": "0x8B1C3e378fAcC608063de3cD14F58F33f82Df5AB",
+    "buildHash": "0x46f127bfec1244446647b8871d640a5b3635cb8be9f9536613ee383078cae8ca",
     "matchesDeployed": true,
-    "deployedFrom": "bbdde4e",
-    "deployedAt": "Apr-24-2026",
+    "deployedFrom": "600f271",
+    "deployedAt": "Dec-18-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
         "enabled": true,
         "runs": 50,
         "details": {
-          "yul": false
+          "yul": true
         }
       },
       "evmVersion": "paris"
