@@ -81,7 +81,7 @@ const config: HardhatUserConfig = {
         runOnCompile: true,
         clear: true,
         flat: true,
-        only: [':Fundraise$', ':RewardSystem$', ':Treasury$', ':Token$', ':ManagerRegistry$', ':Rewards2$', ':Market$', ':Lending8$', ':Oracle$', ':AdaptiveCurveIrm$', ':BTC8L$', ':EscrowFactory$', ':AmlEscrow$', ':EasyStart$', ':WelcomeBonus$', ':MaclearBonus$', ':CustomBonus$', ':LeagueBonus$', ':CryptoCourseBonus$', ':MandateEscrowV1$', ':SupplyReserve$', ':Vault$', ':Seller$', ':FlashLiquidator$', ':TreasuryLending$', ':TreasurySales$', ':MandateFactory$', ':MandateRouter$'],
+        only: [':Fundraise$', ':RewardSystem$', ':Treasury$', ':Token$', ':ManagerRegistry$', ':Rewards2$', ':Market$', ':Lending8$', ':Oracle$', ':AdaptiveCurveIrm$', ':BTC8L$', ':EscrowFactory$', ':AmlEscrow$', ':EasyStart$', ':WelcomeBonus$', ':MaclearBonus$', ':CustomBonus$', ':LeagueBonus$', ':CryptoCourseBonus$', ':MandateEscrowV1$', ':SupplyReserve$', ':Vault$', ':Seller$', ':FlashLiquidator$', ':TreasurySales$', ':MandateFactory$', ':MandateRouter$'],
         spacing: 2,
         format: 'json',
     },

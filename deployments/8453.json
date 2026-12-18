@@ -314,25 +314,6 @@
       "evmVersion": "paris"
     }
   },
-  "TreasuryLending": {
-    "proxy": "0x78F6a796DE8D5a26Ab5dc3a3aCFdFD4D6BC978aB",
-    "impl": "0xBe7eD3bE1d4feCA5044BD80f755A37635F649C77",
-    "buildHash": "0x4eed45a6a40301ff5ddef71f4435014b673ec06479c3a7a55c42d69aa25723fd",
-    "matchesDeployed": true,
-    "deployedFrom": "17f1328",
-    "deployedAt": "Jun-29-2026",
-    "build": {
-      "solc": "v0.8.23+commit.f704f362",
-      "optimizer": {
-        "enabled": true,
-        "runs": 50,
-        "details": {
-          "yul": false
-        }
-      },
-      "evmVersion": "paris"
-    }
-  },
   "WelcomeBonus": {
     "proxy": "0x7fc289Ee4830DDaaCf10B0a7F95D9C794eFA5296",
     "impl": "0xfCCAfb791a412f51bFECcEC209458d0c248C6C7E",
