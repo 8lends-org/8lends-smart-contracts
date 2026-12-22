@@ -11,7 +11,7 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import "../interfaces/protocol/IManagerRegistry.sol";
-import "../interfaces/protocol/IRewardSystem.sol";
+import {IReferrals} from "../interfaces/protocol/IReferrals.sol";
 import "../interfaces/protocol/IOracle.sol";
 import "../interfaces/protocol/IVault.sol";
 
@@ -101,7 +101,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     );
     event ManagerRegistryUpdated(address managerRegistry);
     event TreasuryUpdated(address treasury);
-    event RewardSystemUpdated(address rewardSystem);
+    event ReferralsUpdated(address referrals);
     event TrustedSignerUpdated(address signer);
     event AmlGatewayUpdated(address indexed oldGateway, address indexed newGateway);
     event OracleUpdated(address oracle);
@@ -193,7 +193,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     address public trustedSigner;
 
-    address public rewardSystem;
+    address public referrals;
 
     /// @notice Per-user nonce for replay protection (used by investUpdateV2)
     mapping(address => uint256) public userNonces;
@@ -241,7 +241,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         address _treasury,
         address _managerRegistry,
         address _trustedSigner,
-        address _rewardSystem
+        address _referrals
     ) public initializer {
         __UUPSUpgradeable_init();
         __Ownable_init(msg.sender);
@@ -249,7 +249,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         treasury = _treasury;
         managerRegistry = _managerRegistry;
         trustedSigner = _trustedSigner;
-        rewardSystem = _rewardSystem;
+        referrals = _referrals;
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
@@ -322,8 +322,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
         project.innerStruct.loanToken.safeTransferFrom(msg.sender, address(this), _amount);
 
-        if (rewardSystem != address(0)) {
-            IRewardSystem(rewardSystem).recordInvestment(
+        if (referrals != address(0)) {
+            IReferrals(referrals).recordInvestment(
                 _investor,
                 _amount,
                 _inviter,
@@ -529,8 +529,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     }
 
     /// @notice When project is funded, transfer money for a borrower with max USD for reward
-    /// @param _maxUSDForReward Priced the token reward the funding used to mint; RewardSystem
-    ///        ignores it now, and the argument is kept so the caller keeps the same signature.
+    /// @param _maxUSDForReward Priced the token reward the funding used to mint; Referrals
+    ///        ignores it, and the argument is kept so the caller keeps the same signature.
     /// @param _projectId Project info
     function _transferFundsToBorrower(uint256 _projectId, uint256 _maxUSDForReward) internal {
         Project storage project = projects[_projectId];
@@ -556,8 +556,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         uint256 toVault = _contributeToVault(project.innerStruct.loanToken, platformFee);
         if (platformFee > toVault) project.innerStruct.loanToken.safeTransfer(treasury, platformFee - toVault);
 
-        if (rewardSystem != address(0)) {
-            IRewardSystem(rewardSystem).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
+        if (referrals != address(0)) {
+            IReferrals(referrals).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
         }
 
         emit ProjectFunded(_projectId, project.innerStruct.borrower, project.totalInvested, platformFee);
@@ -888,12 +888,10 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit VaultContributionSet(_rate);
     }
 
-    /// @notice Update reward system address
-    /// @param _rewardSystem New reward system address
-    /// @dev address(0) disables the reward system integration
-    function setRewardSystem(address _rewardSystem) external onlyOwner {
-        rewardSystem = _rewardSystem;
-        emit RewardSystemUpdated(_rewardSystem);
+    /// @dev address(0) turns referral accounting off.
+    function setReferrals(address _referrals) external onlyOwner {
+        referrals = _referrals;
+        emit ReferralsUpdated(_referrals);
     }
 
     /// @notice Update AML gateway address (EscrowFactory) authorized to call investFromEscrow

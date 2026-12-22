@@ -36,7 +36,7 @@ contract FundraiseUpgradeTest is Setup {
         }
 
         address ownerBefore = fundraise.owner();
-        address rewardSystemBefore = fundraise.rewardSystem();
+        address referralsBefore = fundraise.referrals();
 
         // 2. Deploy new impl + upgrade
         Fundraise newImpl = new Fundraise();
@@ -55,7 +55,7 @@ contract FundraiseUpgradeTest is Setup {
         assertEq(fundraise.userNonces(investor), nonceBefore, "userNonce must be preserved");
         assertEq(fundraise.getPositionCount(investor, pid), positionCountBefore, "positionCount must be preserved");
         assertEq(fundraise.owner(), ownerBefore, "owner must be preserved");
-        assertEq(fundraise.rewardSystem(), rewardSystemBefore, "rewardSystem must be preserved");
+        assertEq(fundraise.referrals(), referralsBefore, "referrals must be preserved");
     }
 
     // =========================================================================

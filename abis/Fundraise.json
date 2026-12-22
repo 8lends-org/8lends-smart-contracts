@@ -791,11 +791,11 @@
       {
         "indexed": false,
         "internalType": "address",
-        "name": "rewardSystem",
+        "name": "referrals",
         "type": "address"
       }
     ],
-    "name": "RewardSystemUpdated",
+    "name": "ReferralsUpdated",
     "type": "event"
   },
   {
@@ -1227,7 +1227,7 @@
       },
       {
         "internalType": "address",
-        "name": "_rewardSystem",
+        "name": "_referrals",
         "type": "address"
       }
     ],
@@ -1713,14 +1713,7 @@
   },
   {
     "inputs": [],
-    "name": "renounceOwnership",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [],
-    "name": "rewardSystem",
+    "name": "referrals",
     "outputs": [
       {
         "internalType": "address",
@@ -1729,6 +1722,13 @@
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "renounceOwnership",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {
@@ -1879,11 +1879,11 @@
     "inputs": [
       {
         "internalType": "address",
-        "name": "_rewardSystem",
+        "name": "_referrals",
         "type": "address"
       }
     ],
-    "name": "setRewardSystem",
+    "name": "setReferrals",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

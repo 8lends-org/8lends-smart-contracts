@@ -15,7 +15,7 @@ contract FundraiseClaimPrecisionTest is Setup {
         // liquidity. It takes no part in what is measured here, so it is switched off rather than
         // worked around — the subject is the claim arithmetic alone.
         vm.startPrank(owner);
-        fundraise.setRewardSystem(address(0));
+        fundraise.setReferrals(address(0));
         vm.stopPrank();
     }
 
