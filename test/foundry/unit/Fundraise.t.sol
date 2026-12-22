@@ -301,6 +301,21 @@ contract FundraiseTest is Setup {
         fundraise.createProject(proj, _nextProjectHash());
     }
 
+    function test_transferFundsToBorrower_byOperator() public {
+        _investAs(investor, pid, 25_000e6, address(0));
+        vm.prank(operator);
+        fundraise.transferFundsToBorrower(pid);
+        (,,,,,,, Fundraise.InnerProjectStruct memory inner) = fundraise.projects(pid);
+        assertEq(uint8(inner.stage), uint8(Fundraise.Stage.Funded));
+    }
+
+    function test_transferFundsToBorrower_byStranger_reverts() public {
+        _investAs(investor, pid, 25_000e6, address(0));
+        vm.prank(attacker);
+        vm.expectRevert(Fundraise.NotAManager.selector);
+        fundraise.transferFundsToBorrower(pid);
+    }
+
     function test_cancelProject_nonManager_reverts() public {
         vm.prank(attacker);
         vm.expectRevert(Fundraise.NotAManager.selector);

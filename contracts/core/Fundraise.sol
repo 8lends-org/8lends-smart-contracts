@@ -536,7 +536,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         Project storage project = projects[_projectId];
         if (_projectId >= projectCount) revert ProjectDoesNotExist();
         if (msg.sender != project.innerStruct.borrower) {
-            if (!IManagerRegistry(managerRegistry).isManager(msg.sender)) revert NotAManager();
+            IManagerRegistry registry = IManagerRegistry(managerRegistry);
+            if (!registry.isManager(msg.sender) && !registry.isOperator(msg.sender)) revert NotAManager();
         }
         if (
             !(project.innerStruct.stage == Stage.Open || project.innerStruct.stage == Stage.PreFunded)
