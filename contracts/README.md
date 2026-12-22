@@ -150,7 +150,7 @@ Four are not upgradeable, each for its own reason:
   `initialize()` instead of a constructor. Addresses are `CREATE2`-deterministic and depend on
   the implementation address, not on where its source lives.
 
-`TreasurySales` is `contract TreasurySales is Treasury {}` — an empty subclass for the markup from token sales: `Seller` sends
+`TreasurySales` repeats `Treasury`'s code in a separate contract for the markup from token sales: `Seller` sends
 what it does not leave in the vault there, so it is kept apart from the platform fees.
 
 ## Interfaces
