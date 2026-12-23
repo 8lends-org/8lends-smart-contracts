@@ -74,7 +74,7 @@ export async function deployContracts() {
     await managerRegistry.getAddress(),
     await usdcToken.getAddress(),
     40_000
-  ]) as unknown as Referrals;
+  ], { constructorArgs: [await rewardSystem.getAddress()] }) as unknown as Referrals;
 
 
 

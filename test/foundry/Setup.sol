@@ -129,7 +129,7 @@ abstract contract Setup is Test, Eip712Signing {
         {
             bytes memory initData =
                 abi.encodeCall(Referrals.initialize, (address(managerRegistry), address(usdc), INVESTOR_RATE));
-            referrals = Referrals(address(new ERC1967Proxy(address(new Referrals()), initData)));
+            referrals = Referrals(address(new ERC1967Proxy(address(new Referrals(address(rewardSystem))), initData)));
         }
 
         // ── Deploy MockOracle — still priced for Fundraise, no longer read by RewardSystem ──

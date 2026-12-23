@@ -11,6 +11,7 @@ import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import "../interfaces/protocol/IManagerRegistry.sol";
 import "../interfaces/protocol/IToken.sol";
+import {IReferrals} from "../interfaces/protocol/IReferrals.sol";
 
 contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, ReentrancyGuardUpgradeable {
     using SafeERC20 for IERC20;
@@ -495,6 +496,49 @@ contract RewardSystem is Initializable, UUPSUpgradeable, OwnableUpgradeable, Ree
             vestingWrittenOff[user][_projectId] = true;
             emit VestingWrittenOff(user, _projectId);
         }
+    }
+
+    // TODO: remove migrateReferrals and migrateBindings in the next upgrade after the move to
+    // Referrals. They hold no storage.
+
+    /// @notice Moves unpaid referral USDC to Referrals. Each amount is read here when the call runs,
+    ///         so a pair already claimed or already moved moves nothing; vesting stays as it was.
+    ///         The USDC goes along for a project activated here or in Referrals. A project activated
+    ///         on neither side gets it from the platform fee when its pool reaches the borrower.
+    function migrateReferrals(address _referrals, address[] calldata _inviters, uint256[] calldata _projectIds)
+        external
+        onlyOwner
+        nonReentrant
+    {
+        uint256 n = _inviters.length;
+        require(_projectIds.length == n, "Length mismatch");
+
+        uint256[] memory amounts = new uint256[](n);
+        uint256[] memory activatedAt = new uint256[](n);
+        uint256 funded;
+        for (uint256 i; i < n; ++i) {
+            uint256 projectId = _projectIds[i];
+            ReferralData storage refData = projectReferrals[_inviters[i]][projectId];
+            uint256 amount = refData.totalRewardsUSDC;
+            if (amount == 0) continue;
+            refData.totalRewardsUSDC = 0;
+
+            amounts[i] = amount;
+            activatedAt[i] = projectVestingStartTime[projectId];
+            if (activatedAt[i] != 0 || IReferrals(_referrals).projectActivatedAt(projectId) != 0) funded += amount;
+        }
+
+        if (funded > 0) usdc.safeTransfer(_referrals, funded);
+        IReferrals(_referrals).importInvestorAccruals(_inviters, _projectIds, amounts, activatedAt);
+    }
+
+    /// @notice Copies each user's inviter to Referrals as an investor binding. Bindings here stay.
+    function migrateBindings(address _referrals, address[] calldata _users) external onlyOwner {
+        address[] memory inviters = new address[](_users.length);
+        for (uint256 i; i < _users.length; ++i) {
+            inviters[i] = users[_users[i]].inviter;
+        }
+        IReferrals(_referrals).importBindings(_users, inviters);
     }
 
     /// @notice Send USDC rewards for project to user (manager only)

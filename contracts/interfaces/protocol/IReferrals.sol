@@ -9,7 +9,8 @@ pragma solidity ^0.8.23;
 ///      transfer, so neither reverts on any partner, accrual or balance state.
 ///      Both programmes pay from the contract's USDC balance. Fundraise fills it out of the
 ///      platform fee as each pool goes to the borrower, up to projectAccrued; the owner tops up
-///      whatever the fee does not cover, and RewardSystem sends the accruals it migrates.
+///      whatever the fee does not cover, and RewardSystem sends what it migrates for projects
+///      already activated.
 interface IReferrals {
     enum Kind {
         None,
@@ -91,6 +92,7 @@ interface IReferrals {
 
     // ── Migration and owner ──
     event Migrated(address indexed inviter, uint256 indexed projectId, uint256 amount);
+    event BindingMigrated(address indexed user, address indexed inviter);
     event Withdrawn(address indexed token, uint256 amount, address recipient);
     event PayerSet(address indexed payer, bool status);
 
@@ -194,13 +196,21 @@ interface IReferrals {
         returns (uint256 amount, bool activated, AccrualStatus status);
 
     // ── Migration ──
-    /// @notice RewardSystem only, during its migrateReferrals; the USDC arrives in the same call.
-    ///         A project RewardSystem already activated keeps its activation time here.
+    /// @notice REWARD_SYSTEM only, from its migrateReferrals. Every amount adds to projectAccrued:
+    ///         Fundraise reads it once, at the pool transfer, so the fee pays for a project not yet
+    ///         activated on either side, and RewardSystem sends the USDC for the rest in the same
+    ///         call. A non-zero _activatedAt is RewardSystem's activation time, kept here unless the
+    ///         project is already activated. Zero amounts are skipped.
     function importInvestorAccruals(
         address[] calldata _inviters,
         uint256[] calldata _projectIds,
-        uint256[] calldata _amounts
+        uint256[] calldata _amounts,
+        uint256[] calldata _activatedAt
     ) external;
+    /// @notice REWARD_SYSTEM only, from its migrateBindings. Binds each user as an investor
+    ///         referral, whatever the inviter is now; a user already bound here keeps that binding.
+    function importBindings(address[] calldata _users, address[] calldata _inviters) external;
+    function REWARD_SYSTEM() external view returns (address);
 
     // ── Owner ──
     function withdraw(address _token, uint256 _amount, address _recipient) external;

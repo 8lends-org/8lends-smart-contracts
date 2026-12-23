@@ -26,6 +26,10 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     uint256 public constant MAX_PARTNER_RATE = 10_000;
     uint256 private constant MAX_BATCH = 500;
 
+    /// @dev The only caller of the imports. Fixed per network at deploy, so it takes no storage.
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
+    address public immutable REWARD_SYSTEM;
+
     struct Binding {
         address inviter;
         Kind kind;
@@ -88,6 +92,7 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     error ClaimRefused(SkipReason reason);
     error NotPartnerReferral();
     error SameStatus();
+    error NotRewardSystem();
 
     modifier onlyFundraise() {
         if (!managerRegistry.isFundraise(msg.sender)) revert NotFundraise();
@@ -109,8 +114,15 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         _;
     }
 
+    modifier onlyRewardSystem() {
+        if (msg.sender != REWARD_SYSTEM) revert NotRewardSystem();
+        _;
+    }
+
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor() {
+    constructor(address _rewardSystem) {
+        if (_rewardSystem == address(0)) revert ZeroAddress();
+        REWARD_SYSTEM = _rewardSystem;
         _disableInitializers();
     }
 
@@ -385,9 +397,51 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     }
 
     // ── Migration ──
+    //
+    // TODO: remove in the next upgrade after the move from RewardSystem — the imports,
+    // REWARD_SYSTEM and its constructor argument, Migrated and BindingMigrated. They hold no storage.
 
-    /// @dev Accepts the call and changes nothing.
-    function importInvestorAccruals(address[] calldata, uint256[] calldata, uint256[] calldata) external {}
+    function importInvestorAccruals(
+        address[] calldata _inviters,
+        uint256[] calldata _projectIds,
+        uint256[] calldata _amounts,
+        uint256[] calldata _activatedAt
+    ) external onlyRewardSystem {
+        uint256 n = _inviters.length;
+        if (_projectIds.length != n || _amounts.length != n || _activatedAt.length != n) revert LengthMismatch();
+
+        for (uint256 i; i < n; ++i) {
+            uint256 amount = _amounts[i];
+            if (amount == 0) continue;
+            uint256 pid = _projectIds[i];
+
+            _investorAccrued[_inviters[i]][pid] += amount;
+            projectAccrued[pid] += amount;
+            if (_activatedAt[i] != 0 && projectActivatedAt[pid] == 0) {
+                projectActivatedAt[pid] = _activatedAt[i];
+                emit ProjectRewardsActivated(pid, _activatedAt[i]);
+            }
+
+            emit Migrated(_inviters[i], pid, amount);
+        }
+    }
+
+    function importBindings(address[] calldata _users, address[] calldata _inviters) external onlyRewardSystem {
+        if (_inviters.length != _users.length) revert LengthMismatch();
+
+        for (uint256 i; i < _users.length; ++i) {
+            address user = _users[i];
+            address inviter = _inviters[i];
+            if (inviter == address(0) || inviter == user) continue;
+
+            Binding storage b = _bindings[user];
+            if (b.inviter != address(0)) continue;
+            b.inviter = inviter;
+            b.kind = Kind.Investor;
+
+            emit BindingMigrated(user, inviter);
+        }
+    }
 
     // ── Owner ──
 

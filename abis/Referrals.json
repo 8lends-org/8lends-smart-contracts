@@ -1,6 +1,12 @@
 [
   {
-    "inputs": [],
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "_rewardSystem",
+        "type": "address"
+      }
+    ],
     "stateMutability": "nonpayable",
     "type": "constructor"
   },
@@ -100,6 +106,11 @@
   {
     "inputs": [],
     "name": "NotPayer",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "NotRewardSystem",
     "type": "error"
   },
   {
@@ -252,6 +263,25 @@
       }
     ],
     "name": "AccrualsAnnulled",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "user",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "inviter",
+        "type": "address"
+      }
+    ],
+    "name": "BindingMigrated",
     "type": "event"
   },
   {
@@ -773,6 +803,19 @@
   },
   {
     "inputs": [],
+    "name": "REWARD_SYSTEM",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "UPGRADE_INTERFACE_VERSION",
     "outputs": [
       {
@@ -940,17 +983,40 @@
     "inputs": [
       {
         "internalType": "address[]",
-        "name": "",
+        "name": "_users",
+        "type": "address[]"
+      },
+      {
+        "internalType": "address[]",
+        "name": "_inviters",
+        "type": "address[]"
+      }
+    ],
+    "name": "importBindings",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address[]",
+        "name": "_inviters",
         "type": "address[]"
       },
       {
         "internalType": "uint256[]",
-        "name": "",
+        "name": "_projectIds",
         "type": "uint256[]"
       },
       {
         "internalType": "uint256[]",
-        "name": "",
+        "name": "_amounts",
+        "type": "uint256[]"
+      },
+      {
+        "internalType": "uint256[]",
+        "name": "_activatedAt",
         "type": "uint256[]"
       }
     ],
