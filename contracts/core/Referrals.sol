@@ -62,6 +62,7 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
     mapping(address => Binding) private _bindings;
     mapping(address => mapping(uint256 => uint256)) private _investorAccrued;
     mapping(uint256 => uint256) public projectActivatedAt;
+    mapping(uint256 => uint256) public projectAccrued;
 
     mapping(address => Partner) private _partners;
     mapping(address => mapping(uint256 => Pair)) private _pairs;
@@ -143,7 +144,9 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         Binding storage b = _bindings[_user];
         if (b.inviter == address(0)) {
             b.inviter = _inviter;
-            if (_partners[_inviter].exists) {
+            // A partner whose termination is in force binds new users as an investor would.
+            Partner storage p = _partners[_inviter];
+            if (p.exists && !_terminated(p)) {
                 b.kind = Kind.Partner;
                 emit PartnerReferralRegistered(_user, _inviter);
             } else {
@@ -154,13 +157,14 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         // Bound once: another inviter on a later investment earns nothing.
         if (b.inviter != _inviter) return;
 
-        // A terminated partner's referrals accrue at the investor rate, never at the partner's.
-        if (b.kind == Kind.Partner && !_terminated(_partners[_inviter])) {
-            _accruePartner(_inviter, _projectId, _user, _amount);
+        if (b.kind == Kind.Partner) {
+            // Referrals bound while the partner stood accrue nothing once it is terminated.
+            if (!_terminated(_partners[_inviter])) _accruePartner(_inviter, _projectId, _user, _amount);
         } else {
             uint256 bonus = (_amount * referralPercentage) / BASIS_POINTS;
             if (bonus == 0) return;
             _investorAccrued[_inviter][_projectId] += bonus;
+            projectAccrued[_projectId] += bonus;
 
             emit ReferralBonusRecorded(_inviter, bonus, _user, _projectId);
         }
@@ -429,6 +433,7 @@ contract Referrals is Initializable, UUPSUpgradeable, OwnableUpgradeable, Reentr
         if (own == AccrualStatus.Paused) pair.paused += accrued;
         else pair.toPay += accrued;
         p.unpaid += accrued;
+        projectAccrued[_projectId] += accrued;
         emit PartnerAccrualRecorded(_partner, _projectId, _referral, accrued, p.rate);
     }
 

@@ -37,7 +37,7 @@ contract FundraiseVaultContributionTest is Setup {
         internal
         returns (uint256 toBorrower, uint256 toTreasury, uint256 toVault)
     {
-        _investAs(investor, _pid, _amount, inviter);
+        _investAs(investor, _pid, _amount, address(0));
 
         uint256 b = usdc.balanceOf(borrower);
         uint256 t = usdc.balanceOf(address(treasury));
@@ -93,15 +93,27 @@ contract FundraiseVaultContributionTest is Setup {
 
     function test_emitsPlatformFeeSplit() public {
         _enable(RATE);
-        _investAs(investor, pid, INVEST, inviter);
+        _investAs(investor, pid, INVEST, address(0));
 
         vm.expectEmit(true, false, false, true, address(fundraise));
         emit Fundraise.PlatformFeeSplit(pid, 2_600_001_000, 399_999_000);
         _fundProject(pid);
     }
 
-    function test_emitsPlatformFeeSplit_whenShareIsZero() public {
+    /// @dev 4% accrued against what the vault leaves of a 3% fee: Referrals takes all of that rest.
+    function test_vaultTakesItsShareBeforeReferrals() public {
+        _enable(RATE);
         _investAs(investor, pid, INVEST, inviter);
+
+        vm.expectEmit(true, false, false, true, address(fundraise));
+        emit Fundraise.PlatformFeeToReferrals(pid, 2_600_001_000);
+        vm.expectEmit(true, false, false, true, address(fundraise));
+        emit Fundraise.PlatformFeeSplit(pid, 0, 399_999_000);
+        _fundProject(pid);
+    }
+
+    function test_emitsPlatformFeeSplit_whenShareIsZero() public {
+        _investAs(investor, pid, INVEST, address(0));
 
         vm.expectEmit(true, false, false, true, address(fundraise));
         emit Fundraise.PlatformFeeSplit(pid, FEE, 0);

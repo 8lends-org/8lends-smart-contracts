@@ -378,7 +378,7 @@ contract FundraiseTest is Setup {
 
     function test_transferFundsToBorrower_correctFeeDistribution() public {
         uint256 investAmount = 30_000e6;
-        _investAs(investor, pid, investAmount, inviter);
+        _investAs(investor, pid, investAmount, address(0));
 
         uint256 borrowerBefore = usdc.balanceOf(borrower);
         uint256 treasuryBefore = usdc.balanceOf(address(treasury));

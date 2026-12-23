@@ -3,12 +3,13 @@ pragma solidity ^0.8.23;
 
 /// @notice Both referral programmes in one contract: investors invite investors, partners bring in
 ///         people by promo code. One inviter per user, bound on the first investment that names one
-///         and never rebound. The binding's kind, and a partner's termination, pick the rate.
+///         and never rebound. The binding's kind, not the inviter's address, picks the rate.
 ///         The investor programme keeps RewardSystem's claim, rate and event names; no vesting here.
 /// @dev Fundraise calls recordInvestment and activateProjectRewards inside an investment and a pool
 ///      transfer, so neither reverts on any partner, accrual or balance state.
-///      Both programmes pay from the contract's USDC balance; Treasury and RewardSystem send it
-///      by plain transfer.
+///      Both programmes pay from the contract's USDC balance. Fundraise fills it out of the
+///      platform fee as each pool goes to the borrower, up to projectAccrued; the owner tops up
+///      whatever the fee does not cover, and RewardSystem sends the accruals it migrates.
 interface IReferrals {
     enum Kind {
         None,
@@ -95,10 +96,11 @@ interface IReferrals {
 
     // ── Fundraise ──
     /// @notice Binds the user on the first call with a non-zero inviter: a partner binding when the
-    ///         inviter was ever added as a partner, terminated included, an investor binding
-    ///         otherwise. Accrues only when the inviter matches the binding. Once a partner's
-    ///         termination is in force, its referrals accrue at the investor rate, claimable like
-    ///         any investor's, and never at the partner rate.
+    ///         inviter is a partner whose termination has not taken effect, an investor binding
+    ///         otherwise, a terminated partner included. Accrues only when the inviter matches the
+    ///         binding. Once a partner's termination is in force, the referrals bound to it as a
+    ///         partner accrue nothing at either rate; those it binds afterwards earn it the
+    ///         investor rate.
     /// @param _loanToken Ignored; kept so Fundraise calls the same signature as RewardSystem.
     function recordInvestment(address _user, uint256 _amount, address _inviter, uint256 _projectId, address _loanToken)
         external;
@@ -124,6 +126,9 @@ interface IReferrals {
     function getUserInfo(address _user) external view returns (address inviter);
     /// @notice When the project's pool went to the borrower; 0 until then.
     function projectActivatedAt(uint256 _projectId) external view returns (uint256);
+    /// @notice Everything accrued on the project at either rate, annulled accruals included. What
+    ///         Fundraise sends here out of the platform fee when the pool goes to the borrower.
+    function projectAccrued(uint256 _projectId) external view returns (uint256);
     function getProjectRewards(address _user, uint256 _projectId)
         external
         view
@@ -142,11 +147,11 @@ interface IReferrals {
     /// @notice Every project of the partner; a pair's or a referral's own status still applies when
     ///         it is stricter. Works whether a termination is scheduled, in force or neither.
     function setPartnerStatus(address _partner, AccrualStatus _status) external;
-    /// @notice Final. Investments from _at on accrue nothing at the partner rate (see
-    ///         recordInvestment for the investor rate); everything accrued before stays payable as
-    ///         its status allows. An _at not after the call terminates at once; until a later _at
-    ///         the partner stays as it is, and calling again moves the date. Reverts once the
-    ///         termination has taken effect.
+    /// @notice Final. From _at on, referrals bound as the partner's accrue nothing (see
+    ///         recordInvestment); everything accrued before stays payable as its status allows.
+    ///         An _at not after the call terminates at once; until a later _at the partner stays as
+    ///         it is, and calling again moves the date. Reverts once the termination has taken
+    ///         effect.
     function terminatePartner(address _partner, uint64 _at) external;
     /// @notice Drops a termination whose date has not come yet.
     function cancelTermination(address _partner) external;

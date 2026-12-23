@@ -42,7 +42,7 @@ contract TreasuryTest is Setup {
     function test_treasury_receivesPlatformFees() public {
         // Create, invest, and fund a project — treasury gets platform fee
         uint256 pid = _createProject(10_000e6, 50_000e6);
-        _investAs(investor, pid, 25_000e6, inviter);
+        _investAs(investor, pid, 25_000e6, address(0));
         _fundProject(pid);
 
         // Platform fee = 3% of 25,000 = 750 USDC

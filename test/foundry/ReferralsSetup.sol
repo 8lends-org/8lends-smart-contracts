@@ -2,16 +2,13 @@
 pragma solidity ^0.8.23;
 
 import "./Setup.sol";
-import {Referrals} from "../../contracts/core/Referrals.sol";
 import {IReferrals} from "../../contracts/interfaces/protocol/IReferrals.sol";
 
-/// @dev Setup with Referrals in RewardSystem's place on Fundraise.
+/// @dev Setup with a payer and a partner on the fixture's Referrals.
 abstract contract ReferralsSetup is Setup {
-    Referrals public referrals;
     address public payer;
     address public partner;
 
-    uint256 internal constant INVESTOR_RATE = 40_000; // 4%
     uint256 internal constant PARTNER_RATE = 10_000; // 1%
 
     function setUp() public virtual override {
@@ -19,14 +16,8 @@ abstract contract ReferralsSetup is Setup {
         payer = makeAddr("payer");
         partner = makeAddr("partner");
 
-        vm.startPrank(owner);
-        bytes memory initData =
-            abi.encodeCall(Referrals.initialize, (address(managerRegistry), address(usdc), INVESTOR_RATE));
-        referrals = Referrals(address(new ERC1967Proxy(address(new Referrals()), initData)));
+        vm.prank(owner);
         referrals.setPayer(payer, true);
-        fundraise.setReferrals(address(referrals));
-        usdc.mint(address(referrals), 100_000e6);
-        vm.stopPrank();
 
         vm.prank(manager);
         referrals.addPartner(partner, PARTNER_RATE);

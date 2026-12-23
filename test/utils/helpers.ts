@@ -8,7 +8,8 @@ import {
   Fundraise,
   TestERC20,
   Token,
-  RewardSystem
+  RewardSystem,
+  Referrals
 } from "../../typechain-types";
 import { formatEther } from "ethers";
 
@@ -67,6 +68,14 @@ export async function deployContracts() {
     UNISWAP_V2_ROUTER
   ]) as unknown as RewardSystem;
 
+  // Deploy Referrals: Fundraise's referral sink, paid out of the platform fee; RewardSystem keeps vesting
+  const ReferralsFactory = await ethers.getContractFactory("Referrals", owner);
+  const referrals = await upgrades.deployProxy(ReferralsFactory, [
+    await managerRegistry.getAddress(),
+    await usdcToken.getAddress(),
+    40_000
+  ]) as unknown as Referrals;
+
 
 
 
@@ -76,7 +85,7 @@ export async function deployContracts() {
     await treasury.getAddress(),
     await managerRegistry.getAddress(),
     backend.address,
-    await rewardSystem.getAddress()
+    await referrals.getAddress()
   ]) as unknown as Fundraise;
 
   // console.warn("::: REWARD SYSTEM", await rewardSystem.getAddress());
@@ -113,6 +122,7 @@ export async function deployContracts() {
     treasury,
     fundraise,
     rewardSystem,
+    referrals,
     backend,
     usr1,
     usr2,

@@ -13,6 +13,7 @@ import {Rewards2} from "../../contracts/core/Rewards2.sol";
 import {Rewards2Harness} from "./mocks/Rewards2Harness.sol";
 import {RewardSystemHarness} from "./mocks/RewardSystemHarness.sol";
 import {Treasury} from "../../contracts/core/Treasury.sol";
+import {Referrals} from "../../contracts/core/Referrals.sol";
 
 // OpenZeppelin proxy
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
@@ -31,6 +32,7 @@ abstract contract Setup is Test, Eip712Signing {
     Token public token;
     ManagerRegistry public managerRegistry;
     RewardSystemHarness public rewardSystem;
+    Referrals public referrals;
     Rewards2Harness public rewards2;
     Treasury public treasury;
     MockUSDC public usdc;
@@ -61,6 +63,7 @@ abstract contract Setup is Test, Eip712Signing {
     uint256 public constant BASIS_POINTS = 1_000_000;
     uint256 public constant PLATFORM_FEE = 30_000; // 3%
     uint256 public constant INVESTOR_INTEREST = 200_000; // 20%
+    uint256 internal constant INVESTOR_RATE = 40_000; // 4%
 
     function setUp() public virtual {
         // ── Create actors ──
@@ -122,6 +125,13 @@ abstract contract Setup is Test, Eip712Signing {
             // actually leaves behind. A project funded later is cancelled, which is the point.
         }
 
+        // ── Deploy Referrals (UUPS proxy): Fundraise's referral sink; RewardSystem keeps vesting ──
+        {
+            bytes memory initData =
+                abi.encodeCall(Referrals.initialize, (address(managerRegistry), address(usdc), INVESTOR_RATE));
+            referrals = Referrals(address(new ERC1967Proxy(address(new Referrals()), initData)));
+        }
+
         // ── Deploy MockOracle — still priced for Fundraise, no longer read by RewardSystem ──
         mockOracle = new MockOracle();
         // 1 token = 0.01 USD → price = 0.01 * 1e8 = 1_000_000 (8 decimals)
@@ -134,7 +144,7 @@ abstract contract Setup is Test, Eip712Signing {
             Fundraise impl = new Fundraise();
             bytes memory initData = abi.encodeCall(
                 Fundraise.initialize,
-                (address(treasury), address(managerRegistry), backend, address(rewardSystem))
+                (address(treasury), address(managerRegistry), backend, address(referrals))
             );
             ERC1967Proxy proxy = new ERC1967Proxy(address(impl), initData);
             fundraise = Fundraise(address(proxy));
@@ -188,6 +198,8 @@ abstract contract Setup is Test, Eip712Signing {
 
         // ── Seed RewardSystem with USDC for rewards ──
         usdc.mint(address(rewardSystem), 500_000e6);
+        // ── Seed Referrals: the owner's top-up for what the platform fee does not cover ──
+        usdc.mint(address(referrals), 100_000e6);
 
         vm.stopPrank();
     }
@@ -248,7 +260,7 @@ abstract contract Setup is Test, Eip712Signing {
     }
 
     /// @notice Full invest flow: mint USDC → approve → sign → investUpdateV2
-    function _investAs(address _investor, uint256 _pid, uint256 _amount, address _inviter) internal {
+    function _investAs(address _investor, uint256 _pid, uint256 _amount, address _inviter) internal virtual {
         // Mint USDC to investor
         vm.prank(owner);
         usdc.mint(_investor, _amount);
@@ -268,7 +280,7 @@ abstract contract Setup is Test, Eip712Signing {
     }
 
     /// @notice Transfer funds to borrower (transitions project to Funded)
-    function _fundProject(uint256 _pid) internal {
+    function _fundProject(uint256 _pid) internal virtual {
         vm.prank(manager);
         fundraise.transferFundsToBorrower(_pid);
     }

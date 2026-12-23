@@ -13,14 +13,14 @@ contract CriticalFindingsTest is Setup {
     // ═══════════════════════════════════════════════════════════════
 
     function test_HIGH1_referralCapBoundsTheDrain() public {
-        // Step 1: the admin reaches for 100% and is refused — the band stops at 7%.
+        // Step 1: the admin reaches for 100% and is refused — the rate stops at 5%.
         vm.prank(admin);
-        vm.expectRevert("Referral percentage out of range");
-        rewardSystem.setParameters(1_000_000);
+        vm.expectRevert(Referrals.RateTooHigh.selector);
+        referrals.setParameters(1_000_000);
 
         // What is left is the ceiling, and the rest of the path still works.
         vm.prank(admin);
-        rewardSystem.setParameters(70_000); // 7%, the most the band allows
+        referrals.setParameters(50_000); // 5%, the most the rate allows
 
         // Step 2: Create project with fake borrower
         address fakeBorrower = makeAddr("fakeBorrower");
@@ -44,18 +44,18 @@ contract CriticalFindingsTest is Setup {
         // Step 4: Fund the project
         _fundProject(pid);
 
-        // Step 5: the referral still pays out of the reward system's own USDC — the path is open,
-        // only the rate is capped. 7% of 50k is 3.5k per pass instead of the whole 50k.
-        (uint256 attackerUSDC,,,,) = rewardSystem.getProjectRewards(attacker, pid);
-        assertEq(attackerUSDC, 3_500e6, "7% of the investment, not 100%");
+        // Step 5: the referral still pays out of the referrals contract's USDC — the path is open,
+        // only the rate is capped. 5% of 50k is 2.5k per pass instead of the whole 50k.
+        (uint256 attackerUSDC,) = referrals.getProjectRewards(attacker, pid);
+        assertEq(attackerUSDC, 2_500e6, "5% of the investment, not 100%");
 
-        uint256 rewardBalanceBefore = usdc.balanceOf(address(rewardSystem));
+        uint256 rewardBalanceBefore = usdc.balanceOf(address(referrals));
         vm.prank(attacker);
-        rewardSystem.claimUSDCForProject(pid);
-        uint256 drained = rewardBalanceBefore - usdc.balanceOf(address(rewardSystem));
+        referrals.claimUSDCForProject(pid);
+        uint256 drained = rewardBalanceBefore - usdc.balanceOf(address(referrals));
 
-        assertEq(drained, 3_500e6, "the cap bounds one pass to 7%");
-        assertEq(usdc.balanceOf(attacker), 3_500e6);
+        assertEq(drained, 2_500e6, "the cap bounds one pass to 5%");
+        assertEq(usdc.balanceOf(attacker), 2_500e6);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -206,7 +206,7 @@ contract CriticalFindingsTest is Setup {
         vm.prank(manager);
         uint256 pid = fundraise.createProject(proj, _nextProjectHash());
 
-        _investAs(investor, pid, 25_000e6, inviter);
+        _investAs(investor, pid, 25_000e6, address(0));
         _fundProject(pid);
 
         // 100% went to treasury, borrower got 0

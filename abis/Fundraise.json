@@ -694,6 +694,25 @@
         "type": "uint256"
       }
     ],
+    "name": "PlatformFeeToReferrals",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "projectId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
     "name": "PrincipalRepayment",
     "type": "event"
   },

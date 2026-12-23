@@ -107,6 +107,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     event OracleUpdated(address oracle);
     event MandateRouterUpdated(address mandateRouter);
     event PlatformFeeSplit(uint256 indexed projectId, uint256 toTreasury, uint256 toVault);
+    event PlatformFeeToReferrals(uint256 indexed projectId, uint256 amount);
     event VaultContributionSet(uint256 rate);
     event VaultSet(address indexed vault);
 
@@ -549,20 +550,24 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
             if (project.totalInvested < project.softCap) revert NotFundedEnough();
         }
 
+        IERC20 loanToken = project.innerStruct.loanToken;
         uint256 platformFee = (project.totalInvested * project.innerStruct.platformInterestRate) / BASIS_POINTS;
-        project.innerStruct.loanToken.safeTransfer(project.innerStruct.borrower, project.totalInvested - platformFee);
+        loanToken.safeTransfer(project.innerStruct.borrower, project.totalInvested - platformFee);
         project.innerStruct.stage = Stage.Funded;
         project.innerStruct.fundedTime = block.timestamp;
 
-        uint256 toVault = _contributeToVault(project.innerStruct.loanToken, platformFee);
-        if (platformFee > toVault) project.innerStruct.loanToken.safeTransfer(treasury, platformFee - toVault);
+        address referralsAddress = referrals;
+        uint256 toVault = _contributeToVault(loanToken, platformFee);
+        uint256 toReferrals = _fundReferrals(loanToken, referralsAddress, _projectId, platformFee - toVault);
+        uint256 toTreasury = platformFee - toVault - toReferrals;
+        if (toTreasury > 0) loanToken.safeTransfer(treasury, toTreasury);
 
-        if (referrals != address(0)) {
-            IReferrals(referrals).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
+        if (referralsAddress != address(0)) {
+            IReferrals(referralsAddress).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
         }
 
         emit ProjectFunded(_projectId, project.innerStruct.borrower, project.totalInvested, platformFee);
-        emit PlatformFeeSplit(_projectId, platformFee - toVault, toVault);
+        emit PlatformFeeSplit(_projectId, toTreasury, toVault);
         emit ProjectStatusChanged(_projectId, uint8(Stage.Funded));
     }
 
@@ -577,6 +582,20 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
         _loanToken.approve(target, share);
         IVault(target).contribute(share);
+    }
+
+    /// @dev Pays what the project's referrals accrued out of the fee the vault left, no more: the
+    ///      referrals contract's owner tops up any shortfall.
+    function _fundReferrals(IERC20 _loanToken, address _referrals, uint256 _projectId, uint256 _available)
+        private
+        returns (uint256 amount)
+    {
+        if (_referrals == address(0) || _available == 0) return 0;
+        uint256 accrued = IReferrals(_referrals).projectAccrued(_projectId);
+        amount = accrued < _available ? accrued : _available;
+        if (amount == 0) return 0;
+        _loanToken.safeTransfer(_referrals, amount);
+        emit PlatformFeeToReferrals(_projectId, amount);
     }
 
     /// @notice Borrower repays money for a user

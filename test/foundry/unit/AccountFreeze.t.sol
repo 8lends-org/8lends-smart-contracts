@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.23;
 
-import "../Setup.sol";
+import "../RewardSystemLegacySetup.sol";
 
 /// @notice Who may press the freeze, what it stops, and how it ends. The cases that matter are the
 ///         ones where the flag has to be read on someone other than the caller.
-contract AccountFreezeTest is Setup {
+contract AccountFreezeTest is RewardSystemLegacySetup {
     address public support;
     address public user;
 

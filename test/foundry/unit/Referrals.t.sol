@@ -3,6 +3,7 @@ pragma solidity ^0.8.23;
 
 import "../ReferralsSetup.sol";
 import {Referrals} from "../../../contracts/core/Referrals.sol";
+import {Fundraise} from "../../../contracts/core/Fundraise.sol";
 
 contract ReferralsTest is ReferralsSetup {
     address referralA;
@@ -132,8 +133,7 @@ contract ReferralsTest is ReferralsSetup {
         uint256 pid = _project();
         _investAs(investor, pid, 10_000e6, inviter);
         _fundProject(pid);
-        vm.prank(owner);
-        referrals.withdraw(address(usdc), 100_000e6, owner);
+        _drainReferrals();
 
         address[] memory inviters = new address[](1);
         uint256[] memory pids = new uint256[](1);
@@ -201,11 +201,47 @@ contract ReferralsTest is ReferralsSetup {
         uint256 pid = _project();
         _investAs(referralA, pid, 10_000e6, partner);
         _fundProject(pid);
-        vm.prank(owner);
-        referrals.withdraw(address(usdc), 100_000e6, owner);
+        _drainReferrals();
         vm.expectEmit(true, true, false, true, address(referrals));
         emit IReferrals.PartnerPaymentSkipped(partner, pid, IReferrals.SkipReason.InsufficientBalance);
         _payOne(partner, pid);
+    }
+
+    function _drainReferrals() internal {
+        uint256 balance = usdc.balanceOf(address(referrals));
+        vm.prank(owner);
+        referrals.withdraw(address(usdc), balance, owner);
+    }
+
+    // ── Funding from the platform fee ──
+
+    /// @dev PLATFORM_FEE is 3% of the pool and the fixture's vault takes nothing, so the fee is
+    ///      what Referrals and Treasury share.
+    /// @dev Both programmes on a 20 000 pool: 100 at the partner's 1% and 400 at the investor's 4%,
+    ///      against a 600 fee.
+    function test_funding_paysAccruedFromFee_restToTreasury() public {
+        uint256 pid = _project();
+        _investAs(referralA, pid, 10_000e6, partner);
+        _investAs(investor, pid, 10_000e6, inviter);
+        uint256 referralsBefore = usdc.balanceOf(address(referrals));
+        uint256 treasuryBefore = usdc.balanceOf(address(treasury));
+        assertEq(referrals.projectAccrued(pid), 500e6);
+
+        vm.expectEmit(true, false, false, true, address(fundraise));
+        emit Fundraise.PlatformFeeToReferrals(pid, 500e6);
+        _fundProject(pid);
+        assertEq(usdc.balanceOf(address(referrals)) - referralsBefore, 500e6);
+        assertEq(usdc.balanceOf(address(treasury)) - treasuryBefore, 100e6);
+    }
+
+    function test_funding_capsAtTheFee() public {
+        uint256 pid = _project();
+        _investAs(investor, pid, 10_000e6, inviter); // 400 accrued at 4%, against a 300 fee
+        uint256 referralsBefore = usdc.balanceOf(address(referrals));
+        uint256 treasuryBefore = usdc.balanceOf(address(treasury));
+        _fundProject(pid);
+        assertEq(usdc.balanceOf(address(referrals)) - referralsBefore, 300e6, "the fee and no more");
+        assertEq(usdc.balanceOf(address(treasury)), treasuryBefore);
     }
 
     // ── Accrual statuses ──
@@ -318,7 +354,7 @@ contract ReferralsTest is ReferralsSetup {
 
     // ── Termination ──
 
-    function test_termination_switchesToInvestorRate() public {
+    function test_termination_oldReferralsStop_newOnesAreInvestors() public {
         uint256 pid = _project();
         _investAs(referralA, pid, 10_000e6, partner);
         vm.prank(manager);
@@ -329,15 +365,15 @@ contract ReferralsTest is ReferralsSetup {
 
         vm.warp(block.timestamp + 1 days);
         _investAs(referralA, pid, 10_000e6, partner);
-        assertEq(_accrued(partner, pid, referralA), 200e6, "nothing at the partner rate after it");
+        assertEq(_accrued(partner, pid, referralA), 200e6, "nothing at the partner rate after the date");
         (uint256 investorSide,) = referrals.getProjectRewards(partner, pid);
-        assertEq(investorSide, 400e6, "investor rate when the backend passes the partner");
+        assertEq(investorSide, 0, "nor at the investor rate for a referral bound as a partner's");
 
         _investAs(referralB, pid, 10_000e6, partner);
         (, IReferrals.Kind kind) = referrals.inviterOf(referralB);
-        assertEq(uint8(kind), uint8(IReferrals.Kind.Partner), "a new user still gets a partner binding");
+        assertEq(uint8(kind), uint8(IReferrals.Kind.Investor), "a user bound after the date is an investor's");
         (investorSide,) = referrals.getProjectRewards(partner, pid);
-        assertEq(investorSide, 800e6);
+        assertEq(investorSide, 400e6, "and earns the former partner the investor rate");
     }
 
     function test_termination_isFinal_andCancellableBeforeTheDate() public {
@@ -442,7 +478,7 @@ contract ReferralsTest is ReferralsSetup {
 
         vm.prank(admin);
         vm.expectRevert(Referrals.RateTooHigh.selector);
-        referrals.setParameters(70_001);
+        referrals.setParameters(50_001);
     }
 
     function test_activation_isRecordedOnce() public {

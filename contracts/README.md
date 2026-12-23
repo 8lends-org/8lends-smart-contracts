@@ -12,7 +12,7 @@ Map of this tree. For how to build, test and deploy, see the [root README](../RE
 | `escrow/` | Per-user escrow for AML-gated investments, and its factory | 2 |
 | `oracle/` | Price feed with source priority and deviation checks | 3 |
 | `lending/` | Lending market — a vendored Morpho fork, see below | 29 |
-| `interfaces/` | All shared interfaces, grouped by origin | 28 |
+| `interfaces/` | All shared interfaces, grouped by origin | 27 |
 | `mocks/` | Test doubles. Never deployed | 12 |
 | `test-tokens/` | USDC/WBTC/WETH stand-ins, deployed on Sepolia only | 4 |
 
@@ -37,7 +37,6 @@ Fundraising and rewards. Arrows point from caller to callee:
 ```mermaid
 flowchart LR
     Fundraise --> Referrals
-    Treasury --> Referrals
     Fundraise --> Oracle
     Fundraise --> Treasury
     Fundraise --> EscrowFactory
@@ -68,7 +67,7 @@ flowchart LR
 tells `Referrals` what to accrue, sends the platform fee to `Treasury`, and routes
 AML-gated investments through an escrow. `Market` and `LimitedSeller` call back into it to move
 positions and to read how much a user invested. `Referrals` runs both referral programmes and is
-funded by `Treasury` within a monthly limit; `RewardSystem` keeps only vesting.
+paid out of the platform fee when a pool goes to the borrower; `RewardSystem` keeps only vesting.
 
 Lending is a separate subsystem, reached by address rather than by import:
 
@@ -81,8 +80,8 @@ flowchart LR
     Lending8 -.-> oracle2["price oracle"]
 ```
 
-`ManagerRegistry` is left out of both diagrams on purpose: eighteen contracts consult it — six in
-`core` (`Fundraise`, `Referrals`, `RewardSystem`, `Rewards2`, `Market`, `Treasury`), all six in `bonus/`,
+`ManagerRegistry` is left out of both diagrams on purpose: seventeen contracts consult it — five in
+`core` (`Fundraise`, `Referrals`, `RewardSystem`, `Rewards2`, `Market`), all six in `bonus/`,
 all three in `mandate/`, plus `EscrowFactory`, `Token` and `LimitedSeller` in `legacy/` — and an arrow from each would bury
 everything else.
 
