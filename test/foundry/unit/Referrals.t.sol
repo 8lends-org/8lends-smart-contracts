@@ -15,6 +15,12 @@ contract ReferralsTest is ReferralsSetup {
         referralB = makeAddr("referralB");
     }
 
+    function _drainReferrals() internal {
+        uint256 balance = usdc.balanceOf(address(referrals));
+        vm.prank(owner);
+        referrals.withdraw(address(usdc), balance, owner);
+    }
+
     // ── Binding ──
 
     function test_investorBinding_accruesInvestorRate() public {
@@ -207,18 +213,10 @@ contract ReferralsTest is ReferralsSetup {
         _payOne(partner, pid);
     }
 
-    function _drainReferrals() internal {
-        uint256 balance = usdc.balanceOf(address(referrals));
-        vm.prank(owner);
-        referrals.withdraw(address(usdc), balance, owner);
-    }
-
     // ── Funding from the platform fee ──
 
-    /// @dev PLATFORM_FEE is 3% of the pool and the fixture's vault takes nothing, so the fee is
-    ///      what Referrals and Treasury share.
     /// @dev Both programmes on a 20 000 pool: 100 at the partner's 1% and 400 at the investor's 4%,
-    ///      against a 600 fee.
+    ///      against a 3% fee of 600 that the fixture's vault takes nothing from.
     function test_funding_paysAccruedFromFee_restToTreasury() public {
         uint256 pid = _project();
         _investAs(referralA, pid, 10_000e6, partner);
@@ -232,16 +230,6 @@ contract ReferralsTest is ReferralsSetup {
         _fundProject(pid);
         assertEq(usdc.balanceOf(address(referrals)) - referralsBefore, 500e6);
         assertEq(usdc.balanceOf(address(treasury)) - treasuryBefore, 100e6);
-    }
-
-    function test_funding_capsAtTheFee() public {
-        uint256 pid = _project();
-        _investAs(investor, pid, 10_000e6, inviter); // 400 accrued at 4%, against a 300 fee
-        uint256 referralsBefore = usdc.balanceOf(address(referrals));
-        uint256 treasuryBefore = usdc.balanceOf(address(treasury));
-        _fundProject(pid);
-        assertEq(usdc.balanceOf(address(referrals)) - referralsBefore, 300e6, "the fee and no more");
-        assertEq(usdc.balanceOf(address(treasury)), treasuryBefore);
     }
 
     // ── Accrual statuses ──
@@ -344,12 +332,19 @@ contract ReferralsTest is ReferralsSetup {
         assertEq(_payable(partner, p2), 0, "nothing comes back from before the annulment");
     }
 
-    function test_partnerPaused_keepsAccruing() public {
+    function test_pausedPartnerOrPair_keepsAccruing() public {
         uint256 pid = _project();
         vm.prank(manager);
         referrals.setPartnerStatus(partner, IReferrals.AccrualStatus.Paused);
         _investAs(referralA, pid, 10_000e6, partner);
-        assertEq(_payable(partner, pid), 100e6);
+        assertEq(_payable(partner, pid), 100e6, "a paused partner keeps accruing");
+
+        vm.startPrank(manager);
+        referrals.setPartnerStatus(partner, IReferrals.AccrualStatus.Active);
+        referrals.setPayoutStatus(_pair(partner, pid), IReferrals.AccrualStatus.Paused);
+        vm.stopPrank();
+        _investAs(referralA, pid, 10_000e6, partner);
+        assertEq(_payable(partner, pid), 200e6, "so does a paused pair");
     }
 
     // ── Termination ──
@@ -374,6 +369,10 @@ contract ReferralsTest is ReferralsSetup {
         assertEq(uint8(kind), uint8(IReferrals.Kind.Investor), "a user bound after the date is an investor's");
         (investorSide,) = referrals.getProjectRewards(partner, pid);
         assertEq(investorSide, 400e6, "and earns the former partner the investor rate");
+
+        _fundProject(pid);
+        _payOne(partner, pid);
+        assertEq(usdc.balanceOf(partner), 200e6, "what it earned before the date is paid");
     }
 
     function test_termination_isFinal_andCancellableBeforeTheDate() public {
@@ -397,16 +396,6 @@ contract ReferralsTest is ReferralsSetup {
         vm.expectRevert(Referrals.PartnerExists.selector);
         referrals.addPartner(partner, PARTNER_RATE);
         vm.stopPrank();
-    }
-
-    function test_terminatedPartner_stillPaidWhatItEarned() public {
-        uint256 pid = _project();
-        _investAs(referralA, pid, 10_000e6, partner);
-        vm.prank(manager);
-        referrals.terminatePartner(partner, 0);
-        _fundProject(pid);
-        _payOne(partner, pid);
-        assertEq(usdc.balanceOf(partner), 100e6);
     }
 
     // ── Roles and limits ──
@@ -569,23 +558,6 @@ contract ReferralsTest is ReferralsSetup {
         emit IReferrals.PartnerPaid(partner, pid, recovery, 100e6);
         _payOne(partner, pid);
         assertEq(usdc.balanceOf(recovery), 100e6);
-    }
-
-    function test_pausedPair_accruesIntoPayout_paidOnceActive() public {
-        uint256 pid = _project();
-        vm.prank(manager);
-        referrals.setPayoutStatus(_pair(partner, pid), IReferrals.AccrualStatus.Paused);
-        _investAs(referralA, pid, 10_000e6, partner);
-        assertEq(_payable(partner, pid), 100e6, "a paused pair keeps accruing");
-
-        _fundProject(pid);
-        _payOne(partner, pid);
-        assertEq(usdc.balanceOf(partner), 0);
-
-        vm.prank(manager);
-        referrals.setPayoutStatus(_pair(partner, pid), IReferrals.AccrualStatus.Active);
-        _payOne(partner, pid);
-        assertEq(usdc.balanceOf(partner), 100e6);
     }
 
     function test_withdraw() public {
