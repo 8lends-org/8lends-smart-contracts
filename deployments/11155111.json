@@ -126,11 +126,11 @@
   },
   "Fundraise": {
     "proxy": "0x0De7B7E83F53cc0d0C30b9c3E7489c7daCc75718",
-    "impl": "0x71fc3abC926B4B9794B9310E456c343Ff3c332BF",
-    "buildHash": "0x346917029f90c8261ceb97b885b7fc3ab908706d35a72b4ce5f00df7d9b0bc4d",
+    "impl": "0x36FcC35725d84238488287455d4f5E7a34Fea99E",
+    "buildHash": "0x850000309c43176e6774dec5466f8d28cbadc2813191d64c2dff890713c291bc",
     "matchesDeployed": true,
-    "deployedFrom": "cef681e",
-    "deployedAt": "Dec-23-2026",
+    "deployedFrom": "2635ccf",
+    "deployedAt": "Dec-24-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
