@@ -13,8 +13,9 @@ contract FundraiseVaultContributionTest is Setup {
     uint256 public constant INVEST = 100_000e6;
     uint256 public constant FEE = (INVEST * PLATFORM_FEE) / BASIS_POINTS; // 3 000 USDC
 
-    /// @dev 0.4% of turnover out of a 3% fee: 2/15 of it, rounded down so the vault never gets more.
-    uint256 public constant RATE = 133_333;
+    /// @dev 0.4% of the amount raised, taken out of the fee.
+    uint256 public constant RATE = 4_000;
+    uint256 public constant SHARE = 400e6;
 
     function setUp() public override {
         super.setUp();
@@ -29,8 +30,32 @@ contract FundraiseVaultContributionTest is Setup {
     }
 
     function _enable(uint256 _rate) internal {
-        vm.prank(owner);
-        fundraise.initializeVaultContribution(address(vault), _rate);
+        vm.startPrank(owner);
+        fundraise.setVault(address(vault));
+        fundraise.setVaultContributionRate(_rate);
+        vm.stopPrank();
+    }
+
+    function _createProjectWithFee(uint256 _fee) internal returns (uint256 projectId) {
+        Fundraise.Project memory proj = Fundraise.Project({
+            hardCap: 200_000e6,
+            softCap: 20_000e6,
+            totalInvested: 0,
+            startAt: block.timestamp - 10,
+            preFundDuration: 7 days,
+            investorInterestRate: INVESTOR_INTEREST,
+            openStageEndAt: block.timestamp + 7 days,
+            innerStruct: Fundraise.InnerProjectStruct({
+                platformInterestRate: _fee,
+                totalRepaid: 0,
+                borrower: borrower,
+                fundedTime: 0,
+                loanToken: IERC20(address(usdc)),
+                stage: Fundraise.Stage.ComingSoon
+            })
+        });
+        vm.prank(manager);
+        projectId = fundraise.createProject(proj, _nextProjectHash());
     }
 
     function _fundWith(uint256 _pid, uint256 _amount)
@@ -55,7 +80,7 @@ contract FundraiseVaultContributionTest is Setup {
     function test_startsSwitchedOff() public view {
         assertEq(fundraise.vault(), address(0));
         assertEq(fundraise.vaultContributionRate(), 0);
-        assertEq(fundraise.MAX_VAULT_CONTRIBUTION_RATE(), 150_000);
+        assertEq(fundraise.MAX_VAULT_CONTRIBUTION_RATE(), 10_000);
     }
 
     function test_rateZero_wholeFeeToTreasury() public {
@@ -76,9 +101,32 @@ contract FundraiseVaultContributionTest is Setup {
 
         (uint256 toBorrower, uint256 toTreasury, uint256 toVault) = _fundWith(pid, INVEST);
 
-        assertEq(toVault, 399_999_000, "0.4% of turnover, short by the rounding of the rate");
-        assertEq(toTreasury, 2_600_001_000, "the rest of the fee");
+        assertEq(toVault, SHARE, "0.4% of the amount raised");
+        assertEq(toTreasury, FEE - SHARE, "the rest of the fee");
         assertEq(toBorrower, INVEST - FEE, "borrower unchanged");
+    }
+
+    /// @dev The share does not follow the fee: a 4% fee leaves the vault the same 0.4%.
+    function test_share_doesNotDependOnTheFee() public {
+        _enable(RATE);
+        uint256 highFee = _createProjectWithFee(40_000);
+
+        (, uint256 toTreasury, uint256 toVault) = _fundWith(highFee, INVEST);
+
+        assertEq(toVault, SHARE);
+        assertEq(toTreasury, 4_000e6 - SHARE);
+    }
+
+    /// @dev A fee below the rate goes to the vault whole, and nothing beyond it.
+    function test_share_cappedAtTheFee() public {
+        _enable(RATE);
+        uint256 lowFee = _createProjectWithFee(2_000); // 0.2%
+
+        (uint256 toBorrower, uint256 toTreasury, uint256 toVault) = _fundWith(lowFee, INVEST);
+
+        assertEq(toVault, 200e6);
+        assertEq(toTreasury, 0);
+        assertEq(toBorrower, INVEST - 200e6);
     }
 
     function test_share_entersBackingExactly() public {
@@ -86,7 +134,7 @@ contract FundraiseVaultContributionTest is Setup {
 
         _fundWith(pid, INVEST);
 
-        assertEq(vault.backing(), 399_999_000);
+        assertEq(vault.backing(), SHARE);
         assertEq(vault.excess(), 0);
         assertEq(usdc.allowance(address(fundraise), address(vault)), 0);
     }
@@ -96,7 +144,7 @@ contract FundraiseVaultContributionTest is Setup {
         _investAs(investor, pid, INVEST, address(0));
 
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit Fundraise.PlatformFeeSplit(pid, 2_600_001_000, 399_999_000);
+        emit Fundraise.PlatformFeeSplit(pid, FEE - SHARE, SHARE);
         _fundProject(pid);
     }
 
@@ -106,9 +154,9 @@ contract FundraiseVaultContributionTest is Setup {
         _investAs(investor, pid, INVEST, inviter);
 
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit Fundraise.PlatformFeeToReferrals(pid, 2_600_001_000);
+        emit Fundraise.PlatformFeeToReferrals(pid, FEE - SHARE);
         vm.expectEmit(true, false, false, true, address(fundraise));
-        emit Fundraise.PlatformFeeSplit(pid, 0, 399_999_000);
+        emit Fundraise.PlatformFeeSplit(pid, 0, SHARE);
         _fundProject(pid);
     }
 
@@ -129,7 +177,7 @@ contract FundraiseVaultContributionTest is Setup {
         assertEq(toVault, 0);
         assertEq(toTreasury, 0);
 
-        // 200 units: fee 6, share 6 × 13.3333% = 0.8 → 0.
+        // 200 units: fee 6, share 200 × 0.4% = 0.8 → 0.
         uint256 small2 = _createProject(1, 200_000e6);
         (, toTreasury, toVault) = _fundWith(small2, 200);
         assertEq(toVault, 0);
@@ -141,25 +189,25 @@ contract FundraiseVaultContributionTest is Setup {
         (,, uint256 first) = _fundWith(pid, INVEST);
 
         vm.prank(owner);
-        fundraise.setVaultContributionRate(100_000);
+        fundraise.setVaultContributionRate(3_000);
 
         uint256 pid2 = _createProject(20_000e6, 200_000e6);
         (,, uint256 second) = _fundWith(pid2, INVEST);
 
-        assertEq(first, 399_999_000);
+        assertEq(first, SHARE);
         assertEq(second, 300e6);
-        assertEq(vault.backing(), 699_999_000, "first share not recounted");
+        assertEq(vault.backing(), 700e6, "first share not recounted");
     }
 
     function testFuzz_splitAddsUp(uint256 _amount, uint256 _rate) public {
         _amount = bound(_amount, 20_000e6, 200_000e6);
-        _rate = bound(_rate, 0, 150_000);
+        _rate = bound(_rate, 0, 10_000);
         _enable(_rate);
 
         (uint256 toBorrower, uint256 toTreasury, uint256 toVault) = _fundWith(pid, _amount);
 
         uint256 fee = (_amount * PLATFORM_FEE) / BASIS_POINTS;
-        assertEq(toVault, (fee * _rate) / BASIS_POINTS);
+        assertEq(toVault, (_amount * _rate) / BASIS_POINTS);
         assertEq(toVault + toTreasury, fee);
         assertEq(toBorrower, _amount - fee);
         assertEq(vault.backing(), toVault);
@@ -170,15 +218,15 @@ contract FundraiseVaultContributionTest is Setup {
     function test_setRate_aboveMaxReverts() public {
         vm.prank(owner);
         vm.expectRevert(Fundraise.VaultRateAboveMax.selector);
-        fundraise.setVaultContributionRate(150_001);
+        fundraise.setVaultContributionRate(10_001);
     }
 
     function test_setRate_atMaxPasses() public {
         vm.prank(owner);
         vm.expectEmit(false, false, false, true, address(fundraise));
-        emit Fundraise.VaultContributionSet(150_000);
-        fundraise.setVaultContributionRate(150_000);
-        assertEq(fundraise.vaultContributionRate(), 150_000);
+        emit Fundraise.VaultContributionSet(10_000);
+        fundraise.setVaultContributionRate(10_000);
+        assertEq(fundraise.vaultContributionRate(), 10_000);
     }
 
     function test_setVault_emitsAndAcceptsZero() public {
@@ -214,13 +262,10 @@ contract FundraiseVaultContributionTest is Setup {
         assertEq(fundraise.vaultContributionRate(), RATE);
     }
 
-    // ── Reused slots and the one-time initializer ──
+    // ── Reused slots ──
 
     uint256 internal constant RATE_SLOT = 6;
     uint256 internal constant VAULT_SLOT = 10;
-
-    /// @dev A last value of the old nonce, left in slot 6.
-    uint256 internal constant STALE_NONCE = 0x4fdb;
 
     function test_layout_reusesTheOldSlots() public {
         _enable(RATE);
@@ -228,62 +273,70 @@ contract FundraiseVaultContributionTest is Setup {
         assertEq(address(uint160(uint256(vm.load(address(fundraise), bytes32(VAULT_SLOT))))), address(vault));
     }
 
-    function test_staleNonce_routesNothingWhileVaultIsZero() public {
-        vm.store(address(fundraise), bytes32(RATE_SLOT), bytes32(STALE_NONCE));
-        assertEq(fundraise.vaultContributionRate(), STALE_NONCE);
+    // ── The rate's change of unit ──
 
-        (, uint256 toTreasury, uint256 toVault) = _fundWith(pid, INVEST);
-        assertEq(toVault, 0);
-        assertEq(toTreasury, FEE);
+    /// @dev A rate in the other unit, a share of the fee: 2/15 of a 3% fee.
+    uint256 internal constant FEE_UNIT_RATE = 133_333;
+
+    function _feeUnitState() internal {
+        _enable(0);
+        vm.store(address(fundraise), bytes32(RATE_SLOT), bytes32(FEE_UNIT_RATE));
     }
 
-    function test_upgradeAndCall_overwritesTheStaleNonce() public {
-        vm.store(address(fundraise), bytes32(RATE_SLOT), bytes32(STALE_NONCE));
+    function test_upgradeAndCall_rewritesTheFeeUnitRate() public {
+        _feeUnitState();
 
         Fundraise next = new Fundraise();
         vm.prank(owner);
         fundraise.upgradeToAndCall(
-            address(next), abi.encodeCall(Fundraise.initializeVaultContribution, (address(vault), 0))
+            address(next), abi.encodeCall(Fundraise.initializeReferrals, (address(referrals), RATE))
         );
 
-        assertEq(fundraise.vault(), address(vault));
-        assertEq(fundraise.vaultContributionRate(), 0, "launch rate is zero");
-
+        assertEq(fundraise.vaultContributionRate(), RATE);
+        assertEq(fundraise.referrals(), address(referrals));
         (, uint256 toTreasury, uint256 toVault) = _fundWith(pid, INVEST);
-        assertEq(toVault, 0);
-        assertEq(toTreasury, FEE);
+        assertEq(toVault, SHARE);
+        assertEq(toTreasury, FEE - SHARE);
     }
 
-    function test_initializeVaultContribution_setsBothAndEmits() public {
+    /// @dev Read in the new unit, the old rate would ask for 13.3% of the amount raised: capped at the fee.
+    function test_feeUnitRate_neverTakesMoreThanTheFee() public {
+        _feeUnitState();
+
+        (uint256 toBorrower,, uint256 toVault) = _fundWith(pid, INVEST);
+
+        assertEq(toVault, FEE);
+        assertEq(toBorrower, INVEST - FEE);
+    }
+
+    function test_initializeReferrals_setsBothAndEmits() public {
+        _enable(0);
         vm.startPrank(owner);
-        vm.expectEmit(true, false, false, false, address(fundraise));
-        emit Fundraise.VaultSet(address(vault));
+        vm.expectEmit(false, false, false, true, address(fundraise));
+        emit Fundraise.ReferralsUpdated(address(referrals));
         vm.expectEmit(false, false, false, true, address(fundraise));
         emit Fundraise.VaultContributionSet(RATE);
-        fundraise.initializeVaultContribution(address(vault), RATE);
+        fundraise.initializeReferrals(address(referrals), RATE);
         vm.stopPrank();
-
-        assertEq(fundraise.vault(), address(vault));
-        assertEq(fundraise.vaultContributionRate(), RATE);
     }
 
-    function test_initializeVaultContribution_onlyOnce() public {
+    function test_initializeReferrals_onlyOnce() public {
         vm.startPrank(owner);
-        fundraise.initializeVaultContribution(address(vault), 0);
+        fundraise.initializeReferrals(address(referrals), RATE);
         vm.expectRevert(Initializable.InvalidInitialization.selector);
-        fundraise.initializeVaultContribution(address(vault), RATE);
+        fundraise.initializeReferrals(address(referrals), RATE);
         vm.stopPrank();
     }
 
-    function test_initializeVaultContribution_rateAboveMaxReverts() public {
+    function test_initializeReferrals_rateAboveMaxReverts() public {
         vm.prank(owner);
         vm.expectRevert(Fundraise.VaultRateAboveMax.selector);
-        fundraise.initializeVaultContribution(address(vault), 150_001);
+        fundraise.initializeReferrals(address(referrals), 10_001);
     }
 
-    function test_initializeVaultContribution_ownerOnly() public {
+    function test_initializeReferrals_ownerOnly() public {
         vm.prank(attacker);
         vm.expectRevert(abi.encodeWithSelector(OwnableUpgradeable.OwnableUnauthorizedAccount.selector, attacker));
-        fundraise.initializeVaultContribution(address(vault), 0);
+        fundraise.initializeReferrals(address(referrals), RATE);
     }
 }

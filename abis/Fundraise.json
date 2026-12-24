@@ -1259,16 +1259,16 @@
     "inputs": [
       {
         "internalType": "address",
-        "name": "_vault",
+        "name": "_referrals",
         "type": "address"
       },
       {
         "internalType": "uint256",
-        "name": "_rate",
+        "name": "_vaultRate",
         "type": "uint256"
       }
     ],
-    "name": "initializeVaultContribution",
+    "name": "initializeReferrals",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

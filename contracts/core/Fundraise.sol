@@ -136,7 +136,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     uint256 public constant MAX_KYC_LESS_INVEST_USD = 500 * BASIS_POINTS; // 500_000_000 = 500 USD
 
     /// @dev A constant rather than a bound the owner can move: what reaches the vault never comes back.
-    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 150_000;
+    ///      In BASIS_POINTS of the amount raised: 1%.
+    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 10_000;
 
     enum Stage {
         ComingSoon,
@@ -186,10 +187,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     address public treasury;
     address public managerRegistry;
 
-    /// @notice The share of the platform fee that goes to the vault, in BASIS_POINTS.
-    /// @dev The slot of the old global nonce, which may still hold its last value.
-    ///      `initializeVaultContribution` overwrites it in the upgrade transaction; until then the
-    ///      vault slot below is zero, so nothing is routed whatever this reads.
+    /// @notice The share of the amount raised that goes to the vault out of the platform fee, in
+    ///         BASIS_POINTS (0.4% = 4_000); never more than the fee itself.
     uint256 public vaultContributionRate;
 
     address public trustedSigner;
@@ -255,14 +254,15 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    /// @dev Both reuse old slots, and the rate's still holds the last global nonce, so it has to be
-    ///      written before the vault is: pass this to `upgradeToAndCall`, not as a later call.
-    function initializeVaultContribution(address _vault, uint256 _rate) external reinitializer(2) onlyOwner {
-        if (_rate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
-        vault = _vault;
-        vaultContributionRate = _rate;
-        emit VaultSet(_vault);
-        emit VaultContributionSet(_rate);
+    /// @dev Sets the vault rate in the unit `_contributeToVault` reads, a share of the amount raised,
+    ///      together with Referrals: pass this to `upgradeToAndCall`, so no funding runs on a rate
+    ///      stored in another unit.
+    function initializeReferrals(address _referrals, uint256 _vaultRate) external reinitializer(3) onlyOwner {
+        if (_vaultRate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
+        referrals = _referrals;
+        vaultContributionRate = _vaultRate;
+        emit ReferralsUpdated(_referrals);
+        emit VaultContributionSet(_vaultRate);
     }
 
     /// @notice Invest, with the backend's approval of this exact investment.
@@ -557,7 +557,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         project.innerStruct.fundedTime = block.timestamp;
 
         address referralsAddress = referrals;
-        uint256 toVault = _contributeToVault(loanToken, platformFee);
+        uint256 toVault = _contributeToVault(loanToken, project.totalInvested, platformFee);
         uint256 toReferrals = _fundReferrals(loanToken, referralsAddress, _projectId, platformFee - toVault);
         uint256 toTreasury = platformFee - toVault - toReferrals;
         if (toTreasury > 0) loanToken.safeTransfer(treasury, toTreasury);
@@ -572,12 +572,16 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     }
 
     /// @dev Through `contribute`: a plain transfer would not count as backing.
-    function _contributeToVault(IERC20 _loanToken, uint256 _platformFee) private returns (uint256 share) {
+    function _contributeToVault(IERC20 _loanToken, uint256 _raised, uint256 _platformFee)
+        private
+        returns (uint256 share)
+    {
         uint256 rate = vaultContributionRate;
         address target = vault;
         if (rate == 0 || target == address(0)) return 0;
 
-        share = (_platformFee * rate) / BASIS_POINTS;
+        share = (_raised * rate) / BASIS_POINTS;
+        if (share > _platformFee) share = _platformFee;
         if (share == 0) return 0;
 
         _loanToken.approve(target, share);
