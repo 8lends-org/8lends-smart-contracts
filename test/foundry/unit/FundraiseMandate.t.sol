@@ -460,9 +460,9 @@ contract FundraiseMandateTest is Setup {
         router.setRoute(investor, pid, address(escrow));
         _investAs(investor, pid, AMOUNT, inviter);
 
-        (uint256 inviterUsdc, , ) = rewardSystem.projectReferrals(inviter, pid);
+        (uint256 inviterUsdc, ) = referrals.getProjectRewards(inviter, pid);
         assertGt(inviterUsdc, 0, "the reward did accrue");
-        (uint256 escrowUsdc, , ) = rewardSystem.projectReferrals(address(escrow), pid);
+        (uint256 escrowUsdc, ) = referrals.getProjectRewards(address(escrow), pid);
         assertEq(escrowUsdc, 0, "and not to the mandate");
     }
 

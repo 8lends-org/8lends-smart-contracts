@@ -11,7 +11,7 @@ import "@openzeppelin/contracts/utils/math/Math.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import "../interfaces/protocol/IManagerRegistry.sol";
-import "../interfaces/protocol/IRewardSystem.sol";
+import {IReferrals} from "../interfaces/protocol/IReferrals.sol";
 import "../interfaces/protocol/IOracle.sol";
 import "../interfaces/protocol/IVault.sol";
 
@@ -101,12 +101,13 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     );
     event ManagerRegistryUpdated(address managerRegistry);
     event TreasuryUpdated(address treasury);
-    event RewardSystemUpdated(address rewardSystem);
+    event ReferralsUpdated(address referrals);
     event TrustedSignerUpdated(address signer);
     event AmlGatewayUpdated(address indexed oldGateway, address indexed newGateway);
     event OracleUpdated(address oracle);
     event MandateRouterUpdated(address mandateRouter);
     event PlatformFeeSplit(uint256 indexed projectId, uint256 toTreasury, uint256 toVault);
+    event PlatformFeeToReferrals(uint256 indexed projectId, uint256 amount);
     event VaultContributionSet(uint256 rate);
     event VaultSet(address indexed vault);
 
@@ -135,7 +136,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     uint256 public constant MAX_KYC_LESS_INVEST_USD = 500 * BASIS_POINTS; // 500_000_000 = 500 USD
 
     /// @dev A constant rather than a bound the owner can move: what reaches the vault never comes back.
-    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 150_000;
+    ///      In BASIS_POINTS of the amount raised: 1%.
+    uint256 public constant MAX_VAULT_CONTRIBUTION_RATE = 10_000;
 
     enum Stage {
         ComingSoon,
@@ -185,15 +187,13 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     address public treasury;
     address public managerRegistry;
 
-    /// @notice The share of the platform fee that goes to the vault, in BASIS_POINTS.
-    /// @dev The slot of the old global nonce, which may still hold its last value.
-    ///      `initializeVaultContribution` overwrites it in the upgrade transaction; until then the
-    ///      vault slot below is zero, so nothing is routed whatever this reads.
+    /// @notice The share of the amount raised that goes to the vault out of the platform fee, in
+    ///         BASIS_POINTS (0.4% = 4_000); never more than the fee itself.
     uint256 public vaultContributionRate;
 
     address public trustedSigner;
 
-    address public rewardSystem;
+    address public referrals;
 
     /// @notice Per-user nonce for replay protection (used by investUpdateV2)
     mapping(address => uint256) public userNonces;
@@ -241,7 +241,7 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         address _treasury,
         address _managerRegistry,
         address _trustedSigner,
-        address _rewardSystem
+        address _referrals
     ) public initializer {
         __UUPSUpgradeable_init();
         __Ownable_init(msg.sender);
@@ -249,19 +249,20 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         treasury = _treasury;
         managerRegistry = _managerRegistry;
         trustedSigner = _trustedSigner;
-        rewardSystem = _rewardSystem;
+        referrals = _referrals;
     }
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    /// @dev Both reuse old slots, and the rate's still holds the last global nonce, so it has to be
-    ///      written before the vault is: pass this to `upgradeToAndCall`, not as a later call.
-    function initializeVaultContribution(address _vault, uint256 _rate) external reinitializer(2) onlyOwner {
-        if (_rate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
-        vault = _vault;
-        vaultContributionRate = _rate;
-        emit VaultSet(_vault);
-        emit VaultContributionSet(_rate);
+    /// @dev Sets the vault rate in the unit `_contributeToVault` reads, a share of the amount raised,
+    ///      together with Referrals: pass this to `upgradeToAndCall`, so no funding runs on a rate
+    ///      stored in another unit.
+    function initializeReferrals(address _referrals, uint256 _vaultRate) external reinitializer(3) onlyOwner {
+        if (_vaultRate > MAX_VAULT_CONTRIBUTION_RATE) revert VaultRateAboveMax();
+        referrals = _referrals;
+        vaultContributionRate = _vaultRate;
+        emit ReferralsUpdated(_referrals);
+        emit VaultContributionSet(_vaultRate);
     }
 
     /// @notice Invest, with the backend's approval of this exact investment.
@@ -322,8 +323,8 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
 
         project.innerStruct.loanToken.safeTransferFrom(msg.sender, address(this), _amount);
 
-        if (rewardSystem != address(0)) {
-            IRewardSystem(rewardSystem).recordInvestment(
+        if (referrals != address(0)) {
+            IReferrals(referrals).recordInvestment(
                 _investor,
                 _amount,
                 _inviter,
@@ -529,14 +530,15 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
     }
 
     /// @notice When project is funded, transfer money for a borrower with max USD for reward
-    /// @param _maxUSDForReward Priced the token reward the funding used to mint; RewardSystem
-    ///        ignores it now, and the argument is kept so the caller keeps the same signature.
+    /// @param _maxUSDForReward Priced the token reward the funding used to mint; Referrals
+    ///        ignores it, and the argument is kept so the caller keeps the same signature.
     /// @param _projectId Project info
     function _transferFundsToBorrower(uint256 _projectId, uint256 _maxUSDForReward) internal {
         Project storage project = projects[_projectId];
         if (_projectId >= projectCount) revert ProjectDoesNotExist();
         if (msg.sender != project.innerStruct.borrower) {
-            if (!IManagerRegistry(managerRegistry).isManager(msg.sender)) revert NotAManager();
+            IManagerRegistry registry = IManagerRegistry(managerRegistry);
+            if (!registry.isManager(msg.sender) && !registry.isOperator(msg.sender)) revert NotAManager();
         }
         if (
             !(project.innerStruct.stage == Stage.Open || project.innerStruct.stage == Stage.PreFunded)
@@ -548,34 +550,56 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
             if (project.totalInvested < project.softCap) revert NotFundedEnough();
         }
 
+        IERC20 loanToken = project.innerStruct.loanToken;
         uint256 platformFee = (project.totalInvested * project.innerStruct.platformInterestRate) / BASIS_POINTS;
-        project.innerStruct.loanToken.safeTransfer(project.innerStruct.borrower, project.totalInvested - platformFee);
+        loanToken.safeTransfer(project.innerStruct.borrower, project.totalInvested - platformFee);
         project.innerStruct.stage = Stage.Funded;
         project.innerStruct.fundedTime = block.timestamp;
 
-        uint256 toVault = _contributeToVault(project.innerStruct.loanToken, platformFee);
-        if (platformFee > toVault) project.innerStruct.loanToken.safeTransfer(treasury, platformFee - toVault);
+        address referralsAddress = referrals;
+        uint256 toVault = _contributeToVault(loanToken, project.totalInvested, platformFee);
+        uint256 toReferrals = _fundReferrals(loanToken, referralsAddress, _projectId, platformFee - toVault);
+        uint256 toTreasury = platformFee - toVault - toReferrals;
+        if (toTreasury > 0) loanToken.safeTransfer(treasury, toTreasury);
 
-        if (rewardSystem != address(0)) {
-            IRewardSystem(rewardSystem).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
+        if (referralsAddress != address(0)) {
+            IReferrals(referralsAddress).activateProjectRewards(_projectId, project.totalInvested, _maxUSDForReward);
         }
 
         emit ProjectFunded(_projectId, project.innerStruct.borrower, project.totalInvested, platformFee);
-        emit PlatformFeeSplit(_projectId, platformFee - toVault, toVault);
+        emit PlatformFeeSplit(_projectId, toTreasury, toVault);
         emit ProjectStatusChanged(_projectId, uint8(Stage.Funded));
     }
 
     /// @dev Through `contribute`: a plain transfer would not count as backing.
-    function _contributeToVault(IERC20 _loanToken, uint256 _platformFee) private returns (uint256 share) {
+    function _contributeToVault(IERC20 _loanToken, uint256 _raised, uint256 _platformFee)
+        private
+        returns (uint256 share)
+    {
         uint256 rate = vaultContributionRate;
         address target = vault;
         if (rate == 0 || target == address(0)) return 0;
 
-        share = (_platformFee * rate) / BASIS_POINTS;
+        share = (_raised * rate) / BASIS_POINTS;
+        if (share > _platformFee) share = _platformFee;
         if (share == 0) return 0;
 
         _loanToken.approve(target, share);
         IVault(target).contribute(share);
+    }
+
+    /// @dev Pays what the project's referrals accrued out of the fee the vault left, no more: the
+    ///      referrals contract's owner tops up any shortfall.
+    function _fundReferrals(IERC20 _loanToken, address _referrals, uint256 _projectId, uint256 _available)
+        private
+        returns (uint256 amount)
+    {
+        if (_referrals == address(0) || _available == 0) return 0;
+        uint256 accrued = IReferrals(_referrals).projectAccrued(_projectId);
+        amount = accrued < _available ? accrued : _available;
+        if (amount == 0) return 0;
+        _loanToken.safeTransfer(_referrals, amount);
+        emit PlatformFeeToReferrals(_projectId, amount);
     }
 
     /// @notice Borrower repays money for a user
@@ -888,12 +912,10 @@ contract Fundraise is Initializable, UUPSUpgradeable, OwnableUpgradeable {
         emit VaultContributionSet(_rate);
     }
 
-    /// @notice Update reward system address
-    /// @param _rewardSystem New reward system address
-    /// @dev address(0) disables the reward system integration
-    function setRewardSystem(address _rewardSystem) external onlyOwner {
-        rewardSystem = _rewardSystem;
-        emit RewardSystemUpdated(_rewardSystem);
+    /// @dev address(0) turns referral accounting off.
+    function setReferrals(address _referrals) external onlyOwner {
+        referrals = _referrals;
+        emit ReferralsUpdated(_referrals);
     }
 
     /// @notice Update AML gateway address (EscrowFactory) authorized to call investFromEscrow

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.23;
 
-import "../Setup.sol";
+import "../RewardSystemLegacySetup.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @notice Vesting paid in USDC at a rate fixed once, replacing the token payout.
-contract RewardSystemRedemptionTest is Setup {
+contract RewardSystemRedemptionTest is RewardSystemLegacySetup {
     uint256 pid;
 
     /// @dev $0.02 per token: six-decimal USDC against an eighteen-decimal token.

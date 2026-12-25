@@ -132,20 +132,12 @@ contract BackwardCompatTest is Setup {
         managerRegistry.setContractAddresses(address(rewardSystem), address(fundraise), address(treasury));
     }
 
-    function test_rewardSystem_new_recordInvestment_5params() public {
-        // New method with loanToken parameter — called via normal invest flow
-        _investAs(investor, pid, 10_000e6, inviter);
-
-        (, uint256 totalTokens,,,) = rewardSystem.getProjectRewards(investor, pid);
-        assertEq(totalTokens, 0, "New recordInvestment: token rewards must not accrue");
-        (uint256 inviterUSDC,,,,) = rewardSystem.getProjectRewards(inviter, pid);
-        assertGt(inviterUSDC, 0, "New recordInvestment: no inviter USDC reward");
-    }
-
     function test_rewardSystem_old_and_new_recordInvestment_accumulate() public {
-        // First investment via new V2 flow (5-param recordInvestment)
-        _investAs(investor, pid, 5_000e6, inviter);
+        // First investment through the 5-param recordInvestment
+        vm.prank(address(fundraise));
+        rewardSystem.recordInvestment(investor, 5_000e6, inviter, pid, address(usdc));
         (uint256 inviterAfterFirst,,,,) = rewardSystem.getProjectRewards(inviter, pid);
+        assertGt(inviterAfterFirst, 0);
 
         // Second investment via old flow — simulate by calling 4-param directly
         vm.prank(owner);
@@ -170,8 +162,7 @@ contract BackwardCompatTest is Setup {
         vm.prank(manager);
         fundraise.transferFundsToBorrower(pid);
 
-        uint256 startTime = rewardSystem.projectVestingStartTime(pid);
-        assertGt(startTime, 0, "vesting did not start");
+        assertGt(referrals.projectActivatedAt(pid), 0, "rewards did not start");
     }
 
     function test_rewardsStart_whenTheTransferNamesAMaxUSD() public {
@@ -182,8 +173,7 @@ contract BackwardCompatTest is Setup {
         vm.prank(manager);
         fundraise.transferFundsToBorrower(newPid, 10_000e6);
 
-        uint256 startTime = rewardSystem.projectVestingStartTime(newPid);
-        assertGt(startTime, 0, "vesting did not start");
+        assertGt(referrals.projectActivatedAt(newPid), 0, "rewards did not start");
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -228,17 +218,14 @@ contract BackwardCompatTest is Setup {
         vm.prank(manager);
         fundraise.transferFundsToBorrower(e2ePid, 1_000e6);
 
-        // 6. Verify project is Funded and vesting started
+        // 6. Verify project is Funded and referral rewards started
         (,,,,,,, Fundraise.InnerProjectStruct memory inner) = fundraise.projects(e2ePid);
         assertEq(uint8(inner.stage), uint8(Fundraise.Stage.Funded));
-        assertGt(rewardSystem.projectVestingStartTime(e2ePid), 0, "Vesting should start");
+        assertGt(referrals.projectActivatedAt(e2ePid), 0, "Referral rewards should start");
 
-        // 7. Both paths record the inviter the same way; neither accrues token cashback
-        (uint256 inviterUSDC, uint256 tokens1,,,) = rewardSystem.getProjectRewards(inviter, e2ePid);
-        (, uint256 tokens2,,,) = rewardSystem.getProjectRewards(investor2, e2ePid);
-        assertGt(inviterUSDC, 0, "Inviter should have USDC from both investments");
-        assertEq(tokens1, 0, "Token cashback is off");
-        assertEq(tokens2, 0, "Token cashback is off");
+        // 7. Both investments accrue to the inviter
+        (uint256 inviterUSDC,) = referrals.getProjectRewards(inviter, e2ePid);
+        assertEq(inviterUSDC, (12_000e6 * INVESTOR_RATE) / BASIS_POINTS, "Inviter should have USDC from both");
 
         // 8. Repay and claim
         _repayFull(e2ePid);

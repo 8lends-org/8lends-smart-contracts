@@ -694,6 +694,25 @@
         "type": "uint256"
       }
     ],
+    "name": "PlatformFeeToReferrals",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "projectId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
+      }
+    ],
     "name": "PrincipalRepayment",
     "type": "event"
   },
@@ -791,11 +810,11 @@
       {
         "indexed": false,
         "internalType": "address",
-        "name": "rewardSystem",
+        "name": "referrals",
         "type": "address"
       }
     ],
-    "name": "RewardSystemUpdated",
+    "name": "ReferralsUpdated",
     "type": "event"
   },
   {
@@ -1227,7 +1246,7 @@
       },
       {
         "internalType": "address",
-        "name": "_rewardSystem",
+        "name": "_referrals",
         "type": "address"
       }
     ],
@@ -1240,16 +1259,16 @@
     "inputs": [
       {
         "internalType": "address",
-        "name": "_vault",
+        "name": "_referrals",
         "type": "address"
       },
       {
         "internalType": "uint256",
-        "name": "_rate",
+        "name": "_vaultRate",
         "type": "uint256"
       }
     ],
-    "name": "initializeVaultContribution",
+    "name": "initializeReferrals",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -1713,14 +1732,7 @@
   },
   {
     "inputs": [],
-    "name": "renounceOwnership",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [],
-    "name": "rewardSystem",
+    "name": "referrals",
     "outputs": [
       {
         "internalType": "address",
@@ -1729,6 +1741,13 @@
       }
     ],
     "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "renounceOwnership",
+    "outputs": [],
+    "stateMutability": "nonpayable",
     "type": "function"
   },
   {
@@ -1879,11 +1898,11 @@
     "inputs": [
       {
         "internalType": "address",
-        "name": "_rewardSystem",
+        "name": "_referrals",
         "type": "address"
       }
     ],
-    "name": "setRewardSystem",
+    "name": "setReferrals",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

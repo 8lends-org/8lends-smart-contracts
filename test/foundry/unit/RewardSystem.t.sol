@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.23;
 
-import "../Setup.sol";
+import "../RewardSystemLegacySetup.sol";
 import {MockOracle} from "../../../contracts/mocks/MockOracle.sol";
 
-contract RewardSystemTest is Setup {
+contract RewardSystemTest is RewardSystemLegacySetup {
     uint256 pid;
 
     function setUp() public override {

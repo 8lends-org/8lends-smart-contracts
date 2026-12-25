@@ -1,7 +1,7 @@
 {
   "_meta": {
     "purpose": "Contracts this repository deployed and has since retired. Kept for their addresses and history only: no script reads this file, and check-deployed-versions does not rebuild these records, so the source may drift from them.",
-    "fields": "Each record is moved here unchanged from deployments/<chainId>.json; see the _meta there.",
+    "fields": "Each record is moved here from deployments/<chainId>.json without matchesDeployed: nothing rebuilds these records, so a verdict about HEAD would only go stale. The other fields keep the meaning given in the _meta there.",
     "retiredAt": "Per record: the date the contract went out of use.",
     "reason": "Per record: why the contract is no longer in use."
   },
@@ -9,7 +9,6 @@
     "proxy": "0x3Fb9DA832cFA5134E58E395B441648F4dFd30E14",
     "impl": "0x0ED1f6c09011B31488F9359FE9D6a591793f60CB",
     "buildHash": "0x3144001d89b119eb694ca23c8eda9a4287c965bd82dc33436f8f07b879405c14",
-    "matchesDeployed": true,
     "deployedFrom": "7e9e4ae",
     "deployedAt": "Oct-20-2026",
     "build": {
@@ -30,7 +29,6 @@
     "proxy": "0x4685CAC8d040554d7CEDc9329cDcA3c01CD04194",
     "impl": "0xB1FCA83751d6726033cE8f799Fab40A90E5f934a",
     "buildHash": "0x2b57497f5c928f57b3426e0b52f036329f8ad08ea8847993c6fab69658dfa236",
-    "matchesDeployed": true,
     "deployedFrom": "9e9ca6a",
     "deployedAt": "Dec-15-2026",
     "build": {
@@ -51,7 +49,6 @@
     "proxy": "0xFe44C76F4026d7b7A1Ea2740c85373230C8e0F16",
     "impl": "0x0928C4cb1d16E125a66fb30FFC5fE24083B010BB",
     "buildHash": "0x641001f075d583eed433fa4c8cfd2b8d1471f14fe39daad64d33286f2a24824b",
-    "matchesDeployed": true,
     "deployedFrom": "17f1328",
     "deployedAt": "Feb-19-2026",
     "build": {

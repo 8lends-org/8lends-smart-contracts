@@ -8,6 +8,7 @@ import {
   TestERC20,
   Token,
   RewardSystem,
+  Referrals,
   IUniswapV2Router02,
 } from "../typechain-types";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
@@ -16,6 +17,9 @@ import { Stage } from "../scripts/utils/helpers";
 import { formatEther, formatUnits, parseEther, parseUnits } from "ethers";
 
 import { BalanceTable, BalanceEntry } from "./utils/balance-table";
+
+// Mirrors IReferrals.SkipReason.
+enum SkipReason { NotActivated, PartnerPaused, Frozen, NothingToPay, InsufficientBalance, PayoutPaused }
 
 
 describe("🚀 8lends Protocol - General Flow Tests", function () {
@@ -36,6 +40,7 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
 
   // 📋 Contracts
   let rewardSystem: RewardSystem;
+  let referrals: Referrals;
   let usdcToken: TestERC20;
   let token: Token;
   let managerRegistry: ManagerRegistry;
@@ -275,6 +280,7 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
       token = deployResult.token;
       inviter = deployResult.inviter;
       rewardSystem = deployResult.rewardSystem;
+      referrals = deployResult.referrals;
       router = deployResult.router;
       poolAddress = deployResult.poolAddress;
 
@@ -288,13 +294,13 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
       await trackBalances("Minted USDC");
     });
 
-    it("Send USDC to reward system", async function () {
+    it("Send USDC to referrals", async function () {
       const amount = 10000;
-      await usdcToken.mint(await rewardSystem.getAddress(), amount * 1e6);
-      const balanceOfRewardSystem = await usdcToken.balanceOf(await rewardSystem.getAddress());
-      log("💵 BALANCE OF REWARD SYSTEM", formatUnits(balanceOfRewardSystem, 6));
-      expect(balanceOfRewardSystem).to.equal(amount * 1e6);
-      await trackBalances(`Sent ${amount} USDC to reward system`);
+      await usdcToken.mint(await referrals.getAddress(), amount * 1e6);
+      const balanceOfReferrals = await usdcToken.balanceOf(await referrals.getAddress());
+      log("💵 BALANCE OF REFERRALS", formatUnits(balanceOfReferrals, 6));
+      expect(balanceOfReferrals).to.equal(amount * 1e6);
+      await trackBalances(`Sent ${amount} USDC to referrals`);
     });
 
 
@@ -341,8 +347,8 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
     });
 
     it("🔒 Rewards cannot be claimed before project activation", async function () {
-      await expect(rewardSystem.connect(investor).claimUSDCForProject(0))
-        .to.be.revertedWith("Project rewards not activated");
+      await expect(referrals.connect(inviter).claimUSDCForProject(0))
+        .to.be.revertedWithCustomError(referrals, "ClaimRefused").withArgs(SkipReason.NotActivated);
       await expect(rewardSystem.connect(investor).claimVestingUsdcForProject(0))
         .to.be.revertedWith("Project rewards not activated");
     });
@@ -367,62 +373,59 @@ describe("🚀 8lends Protocol - General Flow Tests", function () {
 
 
     it("✅ Rewards should be activated after Stage.Funded", async function () {
-      const projectRewards = await rewardSystem.getProjectRewards(await investor.getAddress(), 0);
+      const projectRewards = await referrals.getProjectRewards(await inviter.getAddress(), 0);
       log("🎯 PROJECT REWARDS IS ACTIVATED", projectRewards.isActivated);
       log("💵 PROJECT REWARDS TOTAL USDC", formatUnits(projectRewards.totalUSDC, 6));
-      log("🪙 PROJECT REWARDS TOTAL TOKENS", formatEther(projectRewards.totalTokens));
       expect(projectRewards.isActivated).to.be.true;
     });
 
-    it(`🏦 Treasury balance should be ${formatUnits(PLATFORM_PERCENT, 4)}% of investment`, async function () {
+    it(`🏦 Treasury gets the ${formatUnits(PLATFORM_PERCENT, 4)}% fee less what the referrals accrued`, async function () {
       const balanceOfTreasury = await usdcToken.balanceOf(await treasury.getAddress());
+      const fee = project.totalInvested * PLATFORM_PERCENT / await fundraise.BASIS_POINTS();
+      const accrued = await referrals.projectAccrued(0);
+      const toReferrals = accrued < fee ? accrued : fee;
       log("💰 BALANCE OF TREASURY", formatUnits(balanceOfTreasury, 6));
-      log("📊 PROJECT INVESTED", formatUnits(project.totalInvested, 6));
-      log("📈 PLATFORM PERCENT", formatUnits(PLATFORM_PERCENT, 4));
-      log("💵 EXPECTED BALANCE OF TREASURY", formatUnits(project.totalInvested * PLATFORM_PERCENT / await fundraise.BASIS_POINTS(), 6));
+      log("💵 PLATFORM FEE", formatUnits(fee, 6));
+      log("🎁 TO REFERRALS", formatUnits(toReferrals, 6));
 
-      expect(balanceOfTreasury).to.equal(project.totalInvested * PLATFORM_PERCENT / await fundraise.BASIS_POINTS());
+      expect(balanceOfTreasury).to.equal(fee - toReferrals);
     });
 
 
 
-    it("🚫 Investor accrues no USDC from RewardSystem", async function () {
-      // The welcome bonus moved to the WelcomeBonus contract, and referral USDC goes to the
-      // inviter, so an investor has nothing to claim here.
-      const projectRewards = await rewardSystem.getProjectRewards(await investor.getAddress(), 0);
+    it("🚫 Investor accrues no referral USDC", async function () {
+      // Referral USDC goes to the inviter, so an investor has nothing to claim.
+      const projectRewards = await referrals.getProjectRewards(await investor.getAddress(), 0);
       expect(projectRewards.totalUSDC).to.equal(0);
 
-      await expect(rewardSystem.connect(investor).claimUSDCForProject(0))
-        .to.be.revertedWith("No USDC rewards for this project");
+      await expect(referrals.connect(investor).claimUSDCForProject(0))
+        .to.be.revertedWithCustomError(referrals, "ClaimRefused").withArgs(SkipReason.NothingToPay);
     });
 
     it("🎁 Claim USDC rewards by inviter", async function () {
-      // Refill Treasury for inviter
-      const balanceOfRewardSystem = await usdcToken.balanceOf(await rewardSystem.getAddress());
-      const projectRewards = await rewardSystem.getProjectRewards(await inviter.getAddress(), 0);
+      const balanceOfReferrals = await usdcToken.balanceOf(await referrals.getAddress());
+      const projectRewards = await referrals.getProjectRewards(await inviter.getAddress(), 0);
 
-      // await usdcToken.mint(await treasury.getAddress(), addedUSDCToTreasury); // need more than treasury has, so we top up
-      
       const initialBalance = await usdcToken.balanceOf(await inviter.getAddress());
 
       log("💵 PROJECT REWARDS TOTAL USDC", formatUnits(projectRewards.totalUSDC, 6));
       log("👤 INVITER BALANCE", formatUnits(initialBalance, 6));
       
-      await rewardSystem.connect(inviter).claimUSDCForProject(0);
+      await referrals.connect(inviter).claimUSDCForProject(0);
       
       const finalBalance = await usdcToken.balanceOf(await inviter.getAddress());
       log("👤 INVITER BALANCE AFTER", formatUnits(finalBalance, 6));
 
       expect(finalBalance - initialBalance).to.equal(projectRewards.totalUSDC);
-      const balanceOfRewardSystemAfter = await usdcToken.balanceOf(await rewardSystem.getAddress());
-      expect(balanceOfRewardSystemAfter).to.equal(balanceOfRewardSystem - projectRewards.totalUSDC);
-      log("🏦 BALANCE OF TREASURY AFTER", formatUnits(balanceOfRewardSystemAfter, 6));
+      const balanceOfReferralsAfter = await usdcToken.balanceOf(await referrals.getAddress());
+      expect(balanceOfReferralsAfter).to.equal(balanceOfReferrals - projectRewards.totalUSDC);
+      log("🏦 BALANCE OF REFERRALS AFTER", formatUnits(balanceOfReferralsAfter, 6));
       await trackBalances("Inviter claimed USDC rewards");
     });
 
 
     it("✅ Inviter USDC rewards (already claimed)", async() => {
-      const projectRewards = await rewardSystem.getProjectRewards(await inviter.getAddress(), 0);
+      const projectRewards = await referrals.getProjectRewards(await inviter.getAddress(), 0);
       // Inviter already claimed their rewards, so totalUSDC = 0
       expect(projectRewards.totalUSDC).to.equal(0);
     });

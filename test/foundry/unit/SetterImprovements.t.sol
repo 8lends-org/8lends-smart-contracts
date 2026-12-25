@@ -77,12 +77,12 @@ contract SetterImprovementsTest is Setup {
         fundraise.setTreasury(newTreasury);
     }
 
-    function test_fundraise_setRewardSystem_emitsEvent() public {
+    function test_fundraise_setReferrals_emitsEvent() public {
         address newReward = makeAddr("newReward");
         vm.expectEmit(false, false, false, true, address(fundraise));
-        emit Fundraise.RewardSystemUpdated(newReward);
+        emit Fundraise.ReferralsUpdated(newReward);
         vm.prank(owner);
-        fundraise.setRewardSystem(newReward);
+        fundraise.setReferrals(newReward);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -101,10 +101,10 @@ contract SetterImprovementsTest is Setup {
         fundraise.setTreasury(address(0));
     }
 
-    function test_fundraise_setRewardSystem_allowsZeroAddress() public {
+    function test_fundraise_setReferrals_allowsZeroAddress() public {
         vm.prank(owner);
-        fundraise.setRewardSystem(address(0));
-        assertEq(fundraise.rewardSystem(), address(0));
+        fundraise.setReferrals(address(0));
+        assertEq(fundraise.referrals(), address(0));
     }
 
     // ═══════════════════════════════════════════════════════════════

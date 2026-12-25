@@ -126,11 +126,11 @@
   },
   "Fundraise": {
     "proxy": "0x0De7B7E83F53cc0d0C30b9c3E7489c7daCc75718",
-    "impl": "0xeecb183581b6235819cc5acfb87c528dfbd4abb8",
-    "buildHash": "0xedc8da23c9cb1393fe15307c1d58555b23f281b41b10ed974e1945b241d0b6e4",
+    "impl": "0x36FcC35725d84238488287455d4f5E7a34Fea99E",
+    "buildHash": "0x850000309c43176e6774dec5466f8d28cbadc2813191d64c2dff890713c291bc",
     "matchesDeployed": true,
-    "deployedFrom": "82b59d4",
-    "deployedAt": "Dec-17-2026",
+    "deployedFrom": "2635ccf",
+    "deployedAt": "Dec-24-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -259,11 +259,11 @@
   },
   "RewardSystem": {
     "proxy": "0xabB7dbA52083981C46d7c5999236E8fe4D111b16",
-    "impl": "0xe97638EAe4BD42c75bBe3c05d6794fE208cc9c40",
-    "buildHash": "0x1aad56695ca954004f1588dc2eb46730267574f482fb9bf4a177ccf292f1982c",
+    "impl": "0x7212B2E10993Edb04DBB4ed0E1d89AB4522a7684",
+    "buildHash": "0xdf2525209616c16e457da8bd78512a4d6ddd9d8504b01761c938cafe4f99f0bf",
     "matchesDeployed": true,
-    "deployedFrom": "697a9c2",
-    "deployedAt": "Dec-10-2026",
+    "deployedFrom": "c0c0f44",
+    "deployedAt": "Dec-23-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
@@ -548,6 +548,25 @@
     "matchesDeployed": true,
     "deployedFrom": "869b1eb",
     "deployedAt": "Dec-14-2026",
+    "build": {
+      "solc": "v0.8.23+commit.f704f362",
+      "optimizer": {
+        "enabled": true,
+        "runs": 50,
+        "details": {
+          "yul": true
+        }
+      },
+      "evmVersion": "paris"
+    }
+  },
+  "Referrals": {
+    "proxy": "0x67993319D4FEaF18F0A722809cb3B97f1E5E32B1",
+    "impl": "0xfc2F529c30CEC611DB124D1372d96b9B03BcDD52",
+    "buildHash": "0x46854410d56aa205425900d5023cde897bde8ae1a0e33204c74be44c4362630f",
+    "matchesDeployed": true,
+    "deployedFrom": "c0c0f44",
+    "deployedAt": "Dec-23-2026",
     "build": {
       "solc": "v0.8.23+commit.f704f362",
       "optimizer": {
