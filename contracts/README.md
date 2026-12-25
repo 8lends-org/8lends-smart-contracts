@@ -37,6 +37,7 @@ Fundraising and rewards. Arrows point from caller to callee:
 ```mermaid
 flowchart LR
     Fundraise --> Referrals
+    Fundraise --> Vault
     Fundraise --> Oracle
     Fundraise --> Treasury
     Fundraise --> EscrowFactory
@@ -51,7 +52,6 @@ flowchart LR
     Fundraise --> MandateRouter
     Fundraise --> MandateEscrowV1
     Market --> MandateFactory
-    RewardSystem --> Oracle
     RewardSystem --> Token
     Rewards2 --> Token
     LimitedSeller --> Market
@@ -59,15 +59,15 @@ flowchart LR
     EscrowFactory --> AmlEscrow
     AmlEscrow --> EscrowFactory
     Oracle -.-> ext["Pyth · Chainlink · Uniswap V3/V2"]
-    RewardSystem -.-> dex["Uniswap V2"]
-    LimitedSeller -.-> dex
+    LimitedSeller -.-> dex["Uniswap V2"]
 ```
 
 `Fundraise` is the hub: it records investments, asks `Oracle` for the platform-token price,
-tells `Referrals` what to accrue, sends the platform fee to `Treasury`, and routes
-AML-gated investments through an escrow. `Market` and `LimitedSeller` call back into it to move
-positions and to read how much a user invested. `Referrals` runs both referral programmes and is
-paid out of the platform fee when a pool goes to the borrower; `RewardSystem` keeps only vesting.
+tells `Referrals` what to accrue, and routes AML-gated investments through an escrow. When a pool
+goes to the borrower it splits the platform fee: `Vault` takes its share of the amount raised,
+`Referrals` what the project's referrals accrued, `Treasury` the rest. `Market` and `LimitedSeller`
+call back into it to move positions and to read how much a user invested. `Referrals` runs both
+referral programmes; `RewardSystem` keeps only vesting.
 
 Lending is a separate subsystem, reached by address rather than by import:
 
@@ -80,10 +80,10 @@ flowchart LR
     Lending8 -.-> oracle2["price oracle"]
 ```
 
-`ManagerRegistry` is left out of both diagrams on purpose: seventeen contracts consult it — five in
-`core` (`Fundraise`, `Referrals`, `RewardSystem`, `Rewards2`, `Market`), all six in `bonus/`,
-all three in `mandate/`, plus `EscrowFactory`, `Token` and `LimitedSeller` in `legacy/` — and an arrow from each would bury
-everything else.
+`ManagerRegistry` is left out of both diagrams on purpose: twenty-one contracts consult it — seven
+in `core` (`Fundraise`, `Referrals`, `RewardSystem`, `Rewards2`, `Seller`, `Vault`, `Market`), all
+six in `bonus/`, all three in `mandate/`, plus `EscrowFactory`, `Token`, `Lending8`, and
+`LimitedSeller` and `Buyback` in `legacy/` — and an arrow from each would bury everything else.
 
 **The registry stands on the payout path, not beside it.** `requirePayoutAllowed` is not a
 view: it stands between a paying contract and the user's money, and it refuses by reverting. Anyone

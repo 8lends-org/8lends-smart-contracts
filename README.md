@@ -28,8 +28,8 @@ variable for day-to-day work.
 
 ```
 contracts/
-  core/         Fundraise, RewardSystem, Rewards2, ManagerRegistry,
-                Treasury, TreasurySales, market/Market
+  core/         Fundraise, Referrals, RewardSystem, Rewards2, ManagerRegistry,
+                Treasury, TreasurySales, Vault, Seller, SupplyReserve, market/Market
   mandate/      auto-reinvest: the per-user escrow, its factory and the payout router
   bonus/        six independent programmes: five campaign payouts and Easy Start
   token/        Token (8LNDS), BTC8L
@@ -53,10 +53,11 @@ third-party ABIs and is not ours to change.
 | Contract | Role |
 |---|---|
 | `Fundraise` | Projects, investments, repayments, KYC limits |
-| `RewardSystem` | Token and referral rewards, 40-week vesting at 2.5%/week |
+| `Referrals` | Both referral programmes: investors invite investors, partners bring people in at their own rate; paid out of the platform fee when a pool goes to the borrower |
+| `RewardSystem` | Token rewards, 40-week vesting at 2.5%/week |
 | `Rewards2` | Standalone vesting: the owner creates schedules, users claim from them |
 | `ManagerRegistry` | Central access control: owner, admins, support, managers, operators, pools. Also account freeze and the chains that point a compromised address at its replacement |
-| `Treasury` / `TreasurySales` | Fee custody, owner-only withdrawal; `TreasurySales` is an empty subclass, deployed separately for the markup from token sales |
+| `Treasury` / `TreasurySales` | Fee custody, owner-only withdrawal; `TreasurySales` repeats Treasury's code in a separate contract for the markup from token sales |
 | `Market` | Secondary trading of whole investments — see `contracts/core/market/Market.md` |
 | `Token` | 8LNDS platform token (not upgradeable) |
 | `BTC8L` | Wrapped BTC: minted against a Bitcoin transaction, burned on withdrawal |
