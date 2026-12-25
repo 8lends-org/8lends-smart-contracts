@@ -33,6 +33,7 @@ const IMMUTABLES: Record<string, (config: any) => (string | null | undefined)[]>
     config.MandateRouter,
     config.Lending8,
   ],
+  Referrals: (config) => [config.RewardSystem],
 };
 
 /** The extra values to mask for a contract, empty for one that bakes in nothing of its own. */
